@@ -16,6 +16,9 @@ const HEART_LINE: u32 = 0xe5482d
 priv fn hero_link(g: Grid) -> Rect { Rect { x: g.left + g.wide - 212.0, y: HERO + 37.0, w: 190.0, h: 44.0 } }
 priv fn more_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 130.0, y: TOTAL + 19.0, w: 116.0, h: 36.0 } }
 
+priv fn sources(g: Grid) -> f64 { SOURCES + g.extra / 2.0 }
+priv fn privacy(g: Grid) -> f64 { PRIVACY + g.extra / 2.0 }
+
 pub fn lay_out_about(view: Obj, me: Obj, g: Grid) needs { Mac } {
     hot(view, me, VISIT_CODE, hero_link(g), "View on GitHub")
     hot(view, me, VISIT_DOCS, more_box(g), "Learn more about Total Left")
@@ -56,20 +59,20 @@ priv fn source_state(s: State, i: u64) -> str needs { Mac } {
 
 priv fn draw_sources(s: State, g: Grid, look: Look) needs { Mac, std.Unsafe } {
     let x = g.left
-    card(Rect { x, y: FACTS, w: SOURCES, h: FACTS_TALL }, 16.0, look)
+    card(Rect { x, y: FACTS, w: sources(g), h: FACTS_TALL }, 16.0, look)
     symbol("chart.bar", x + 38.0, FACTS + 30.0, 19.0, MEDIUM, look.title)
     say("Where the numbers come from", x + 64.0, FACTS + 28.0, Type { size: 17.5, weight: SEMIBOLD, color: look.title })
     say("Supported AI tools and plans", x + 64.0, FACTS + 50.0, Type { size: 13.5, weight: REGULAR, color: look.soft })
     let notes = ["Claude Code’s status line", "Codex on this Mac", "opencode.ai, using your API key"]
     for i in 0..core.TOOLS.len() {
         let mid = FACTS + FIRST_FACT + FACT_STEP * i.to_f64()
-        if i > 0 { rule(x + 24.0, mid - FACT_STEP / 2.0, SOURCES - 42.0, 1.0, look) }
+        if i > 0 { rule(x + 24.0, mid - FACT_STEP / 2.0, sources(g) - 42.0, 1.0, look) }
         logo(core.TOOLS[i], x + 42.0, mid, 34.0, look)
         two(x + 78.0, mid, core.TOOLS[i].name(), notes[i], look)
         let words = source_state(s, i)
         let type = Type { size: 12.5, weight: MEDIUM, color: look.title }
         let wide = text_width(words, type) + 42.0
-        let left = x + SOURCES - 18.0 - wide
+        let left = x + sources(g) - 18.0 - wide
         fill(box(Rect { x: left, y: mid - 16.0, w: wide, h: 32.0 }, 16.0), ink(tint(look)))
         dot(left + 17.0, mid, 4.5, if words == "Connected" { LIVE } else { look.soft })
         say(words, left + 30.0, mid, type)
@@ -77,8 +80,8 @@ priv fn draw_sources(s: State, g: Grid, look: Look) needs { Mac, std.Unsafe } {
 }
 
 priv fn draw_privacy(g: Grid, look: Look) needs { Mac, std.Unsafe } {
-    let x = g.left + PRIVACY
-    card(Rect { x, y: FACTS, w: g.wide - PRIVACY, h: FACTS_TALL }, 16.0, look)
+    let x = g.left + privacy(g)
+    card(Rect { x, y: FACTS, w: g.wide - privacy(g), h: FACTS_TALL }, 16.0, look)
     symbol("checkmark.shield", x + 46.0, FACTS + 38.0, 25.0, MEDIUM, look.title)
     say("Your privacy", x + 90.0, FACTS + 28.0, Type { size: 17.5, weight: SEMIBOLD, color: look.title })
     say("Your data stays on your Mac", x + 90.0, FACTS + 50.0, Type { size: 13.5, weight: REGULAR, color: look.soft })

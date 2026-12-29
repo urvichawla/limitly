@@ -269,6 +269,8 @@ pub shareable extern service Mac {
     @objc("initWithCGImage:") fn init_bitmap(b: Obj, picture: Obj) -> Obj
     @objc("representationUsingType:properties:") fn encode_bitmap(b: Obj, kind: u64, how: Obj) -> Obj
     @objc("writeToFile:atomically:") fn write_file(d: Obj, path: Obj, whole: bool) -> bool
+    @objc("setContentAspectRatio:") fn set_shape(w: Obj, move shape: Size)
+    @objc("inLiveResize") fn is_dragging(w: Obj) -> bool
     @objc("setPlaceholderString:") fn set_placeholder(f: Obj, text: Obj)
     @objc("stringValue") fn value(f: Obj) -> Obj
 

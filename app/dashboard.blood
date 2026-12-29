@@ -3,13 +3,14 @@ namespace app
 const SIDE: f64 = 180.0
 const LEFT: f64 = 207.0
 const EDGE: f64 = 22.0
-const WIDEST: f64 = 846.0
+const DESIGN: f64 = 846.0
+const WIDEST: f64 = 1360.0
+const FULL_ZOOM: f64 = 1.4
 const STATS: f64 = 134.0
 const ROWS: f64 = 241.0
 const GAP_ROWS: f64 = 10.0
 const NAV_TOP: f64 = 157.0
 const NAV_STEP: f64 = 50.0
-const LOCKED: f64 = 572.0
 pub const LIVE: u32 = 0x2fbf4a
 const NOTHING: str = "None yet"
 pub const RANGES: [i64; 3] = [24, 168, 720]
@@ -28,23 +29,23 @@ pub fn range_name(hours: i64) -> str {
 }
 
 @derive(Copy)
-pub struct Grid { w: f64, h: f64, left: f64, wide: f64, row: f64 }
+pub struct Grid { w: f64, h: f64, left: f64, wide: f64, extra: f64, row: f64 }
 
 pub fn grid_of(view: Obj) -> Grid needs { Mac } {
     let b = Mac.bounds(view)
-    let spare = std.num.max(0.0, b.h - LOCKED)
     let room = b.w - LEFT - EDGE
     let wide = std.num.min(room, WIDEST)
     Grid {
         w: b.w, h: b.h, left: LEFT + (room - wide) / 2.0, wide
-        row: 84.0 + std.num.min(spare / 4.0, 24.0)
+        extra: std.num.max(0.0, wide - DESIGN)
+        row: std.num.clamp((b.h - 383.0) / 3.0, 84.0, 140.0)
     }
 }
 
 priv fn stretch(view: Obj) needs { Mac } {
     let f = Mac.frame(view)
     let room = std.num.min(f.w / DASH.w, f.h / DASH.h)
-    let zoom = if room > 1.0 { Mac.root(room * Mac.root(room)) } else { room }
+    let zoom = if room > FULL_ZOOM { FULL_ZOOM * Mac.root(room / FULL_ZOOM) } else { room }
     Mac.set_bounds(view, Size { w: f.w / zoom, h: f.h / zoom })
 }
 
@@ -66,6 +67,7 @@ pub fn nav_spot(page: Page) -> f64 {
 @c_fn("limitly_resized")
 pub fn on_resized(me: Obj, _cmd: Obj, _note: Obj) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        if state(me).dashboard is .Some(w) { keep_shape(w) }
         lay_out_dashboard(me)
         show_widget(me)
     }
@@ -266,7 +268,7 @@ priv fn draw_overview(s: State, m: Motion, g: Grid, look: Look, at: i64) needs {
 priv fn advice_top(g: Grid, count: u64) -> f64 { ROWS + (g.row + GAP_ROWS) * count.to_f64() + 6.0 }
 
 priv fn limit_card(g: Grid, i: u64, count: u64) -> Rect {
-    let tall = std.num.min(120.0, (chart_top(g) - STATS - 12.0 - 12.0 * (count - 1).to_f64()) / count.to_f64())
+    let tall = std.num.min(160.0, (chart_top(g) - STATS - 12.0 - 12.0 * (count - 1).to_f64()) / count.to_f64())
     Rect { x: g.left, y: STATS + (tall + 12.0) * i.to_f64(), w: g.wide, h: tall }
 }
 

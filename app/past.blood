@@ -30,7 +30,7 @@ pub fn points(x: f64) -> str {
     "${(x + 0.5).to_u64()}%"
 }
 
-priv fn chart_box(g: Grid) -> Rect { Rect { x: g.left, y: g.h - CHART_TALL - 22.0, w: g.wide, h: CHART_TALL } }
+priv fn chart_box(g: Grid) -> Rect { Rect { x: g.left, y: g.h - CHART_TALL - 28.0, w: g.wide, h: CHART_TALL } }
 priv fn days_box(b: Rect, i: f64) -> Rect { Rect { x: b.x + b.w - 296.0 + 66.0 * i, y: b.y + 14.0, w: 66.0, h: 28.0 } }
 priv fn share_box(b: Rect) -> Rect { Rect { x: b.x + b.w - 148.0, y: b.y + 14.0, w: 130.0, h: 28.0 } }
 

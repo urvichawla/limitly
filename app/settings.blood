@@ -12,11 +12,6 @@ const FACE_CARD: f64 = 354.0
 const STYLE_CARD: f64 = 368.0
 const TILE_TOP: f64 = 453.0
 const TILE_TALL: f64 = 91.0
-const TILE: f64 = 99.0
-const TILE_STEP: f64 = 110.0
-const BADGE: f64 = 85.0
-const BADGE_STEP: f64 = 95.0
-const SIDES: f64 = 330.0
 const LAST_ROW: f64 = 578.0
 const LAST_TALL: f64 = 117.0
 const LINK_AT: [f64; 3] = [18.0, 172.0, 330.0]
@@ -29,21 +24,30 @@ const DEEP: u32 = 0x161616
 const NAME: f64 = 14.5
 const SMALL: f64 = 12.5
 
-priv fn right_wide(g: Grid) -> f64 { g.wide - RIGHT_CARD }
-priv fn prefer_line(g: Grid, i: u64) -> Rect { Rect { x: g.left + RIGHT_CARD, y: TOP_ROW + 50.0 + LINE * i.to_f64(), w: right_wide(g), h: LINE } }
+priv fn left_card(g: Grid) -> f64 { LEFT_CARD + g.extra / 2.0 }
+priv fn right_card(g: Grid) -> f64 { RIGHT_CARD + g.extra / 2.0 }
+priv fn face_card(g: Grid) -> f64 { FACE_CARD + g.extra * 0.42 }
+priv fn style_card(g: Grid) -> f64 { STYLE_CARD + g.extra * 0.42 }
+priv fn tile_step(g: Grid) -> f64 { (face_card(g) - 25.0) / 3.0 }
+priv fn sides(g: Grid) -> f64 { g.wide - style_card(g) - 148.0 }
+priv fn badge_step(g: Grid) -> f64 { (sides(g) - 45.0) / 3.0 }
+priv fn link_at(g: Grid, i: u64) -> f64 { LINK_AT[i] + g.extra * 0.16 * i.to_f64() }
+priv fn made_at(g: Grid) -> f64 { 456.0 + g.extra * 0.48 }
+priv fn right_wide(g: Grid) -> f64 { g.wide - right_card(g) }
+priv fn prefer_line(g: Grid, i: u64) -> Rect { Rect { x: g.left + right_card(g), y: TOP_ROW + 50.0 + LINE * i.to_f64(), w: right_wide(g), h: LINE } }
 priv fn switch_line(g: Grid, i: u64) -> Rect {
     let tools = core.TOOLS.len()
     if i >= tools { return prefer_line(g, i - tools) }
-    Rect { x: g.left, y: TOP_ROW + 50.0 + TOOL_LINE * i.to_f64(), w: LEFT_CARD, h: TOOL_LINE }
+    Rect { x: g.left, y: TOP_ROW + 50.0 + TOOL_LINE * i.to_f64(), w: left_card(g), h: TOOL_LINE }
 }
 priv fn every_box(g: Grid) -> Rect {
     let b = prefer_line(g, 3)
     Rect { x: b.x + b.w - 98.0, y: b.y + b.h / 2.0 - 15.0, w: 80.0, h: 30.0 }
 }
-priv fn theme_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + 18.0 + TILE_STEP * i.to_f64(), y: TILE_TOP, w: TILE, h: TILE_TALL } }
-priv fn badge_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + STYLE_CARD + 17.0 + BADGE_STEP * i.to_f64(), y: TILE_TOP, w: BADGE, h: TILE_TALL } }
-priv fn side_box(g: Grid, i: f64) -> Rect { Rect { x: g.left + STYLE_CARD + SIDES + 65.0 * i, y: TILE_TOP + 41.0, w: 65.0, h: 30.0 } }
-priv fn link_spot(g: Grid, i: u64) -> Rect { Rect { x: g.left + LINK_AT[i], y: LAST_ROW + 66.0, w: 134.0, h: 42.0 } }
+priv fn theme_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + 18.0 + tile_step(g) * i.to_f64(), y: TILE_TOP, w: tile_step(g) - 11.0, h: TILE_TALL } }
+priv fn badge_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + style_card(g) + 17.0 + badge_step(g) * i.to_f64(), y: TILE_TOP, w: badge_step(g) - 10.0, h: TILE_TALL } }
+priv fn side_box(g: Grid, i: f64) -> Rect { Rect { x: g.left + style_card(g) + sides(g) + 65.0 * i, y: TILE_TOP + 41.0, w: 65.0, h: 30.0 } }
+priv fn link_spot(g: Grid, i: u64) -> Rect { Rect { x: g.left + link_at(g, i), y: LAST_ROW + 66.0, w: 134.0, h: 42.0 } }
 priv fn code_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 143.0, y: LAST_ROW + 45.0, w: 121.0, h: 28.0 } }
 
 pub fn lay_out_settings(view: Obj, me: Obj, g: Grid) needs { Mac } {
@@ -122,7 +126,8 @@ priv fn draw_theme_tile(g: Grid, i: u64, look: Look) needs { Mac, std.Unsafe } {
     let r = theme_tile(g, i)
     let pale = if look.dark { 0x3a3a3a } else { PALE }
     let inner = tile(r, THEMES[i], if i == 2 { COAL } else { pale }, look)
-    let small = Rect { x: inner.x + 9.0, y: inner.y + 8.0, w: inner.w - 18.0, h: inner.h - 16.0 }
+    let thin = std.num.min(inner.w - 18.0, 84.0)
+    let small = Rect { x: inner.x + (inner.w - thin) / 2.0, y: inner.y + 8.0, w: thin, h: inner.h - 16.0 }
     match i {
         0 => split_window(small)
         1 => tiny_window(small, SKY, SNOW, 0xe2e2e2)
@@ -151,9 +156,9 @@ priv fn draw_badge_tile(g: Grid, i: u64, look: Look) needs { Mac, std.Unsafe } {
 }
 
 priv fn draw_tools(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
-    card(Rect { x: g.left, y: TOP_ROW, w: LEFT_CARD, h: TOP_TALL }, 14.0, look)
+    card(Rect { x: g.left, y: TOP_ROW, w: left_card(g), h: TOP_TALL }, 14.0, look)
     heading(g.left, TOP_ROW + 28.0, "cube", "Enabled Providers", "", look)
-    say_right("Toggle the tools you want to track", g.left + LEFT_CARD - 19.0, TOP_ROW + 28.0, Type { size: SMALL, weight: REGULAR, color: look.soft })
+    say_right("Toggle the tools you want to track", g.left + left_card(g) - 19.0, TOP_ROW + 28.0, Type { size: SMALL, weight: REGULAR, color: look.soft })
     for i in 0..core.TOOLS.len() {
         let b = switch_line(g, i)
         let mid = b.y + b.h / 2.0
@@ -165,7 +170,7 @@ priv fn draw_tools(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Un
 }
 
 priv fn draw_prefer(ready: bool, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
-    let x = g.left + RIGHT_CARD
+    let x = g.left + right_card(g)
     card(Rect { x, y: TOP_ROW, w: right_wide(g), h: TOP_TALL }, 14.0, look)
     heading(x, TOP_ROW + 28.0, "slider.horizontal.3", "General Preferences", "", look)
     if ready { say_right("Open from anywhere  $SHORTCUT", x + right_wide(g) - 18.0, TOP_ROW + 28.0, Type { size: SMALL, weight: REGULAR, color: look.soft }) }
@@ -188,19 +193,19 @@ priv fn draw_prefer(ready: bool, m: Motion, g: Grid, look: Look) needs { Mac, st
 }
 
 priv fn draw_faces(g: Grid, look: Look) needs { Mac, std.Unsafe } {
-    card(Rect { x: g.left, y: FACE_ROW, w: FACE_CARD, h: FACE_TALL }, 14.0, look)
+    card(Rect { x: g.left, y: FACE_ROW, w: face_card(g), h: FACE_TALL }, 14.0, look)
     heading(g.left, FACE_ROW + 24.0, "paintbrush.pointed", "Appearance", "Choose how Limitly looks", look)
     for i in 0..THEMES.len() { draw_theme_tile(g, i, look) }
 }
 
 priv fn draw_badges(m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
-    let x = g.left + STYLE_CARD
-    card(Rect { x, y: FACE_ROW, w: g.wide - STYLE_CARD, h: FACE_TALL }, 14.0, look)
+    let x = g.left + style_card(g)
+    card(Rect { x, y: FACE_ROW, w: g.wide - style_card(g), h: FACE_TALL }, 14.0, look)
     heading(x, FACE_ROW + 24.0, "menubar.rectangle", "Menu Bar Style", "Customize the menu bar indicator", look)
     for i in 0..BADGES.len() { draw_badge_tile(g, i, look) }
-    rule(x + 312.0, TILE_TOP, 1.0, TILE_TALL - 2.0, look)
-    say("Position", x + SIDES, TILE_TOP + 5.0, Type { size: NAME, weight: MEDIUM, color: look.title })
-    say("Place the indicator", x + SIDES, TILE_TOP + 24.0, Type { size: SMALL, weight: REGULAR, color: look.soft })
+    rule(x + sides(g) - 18.0, TILE_TOP, 1.0, TILE_TALL - 2.0, look)
+    say("Position", x + sides(g), TILE_TOP + 5.0, Type { size: NAME, weight: MEDIUM, color: look.title })
+    say("Place the indicator", x + sides(g), TILE_TOP + 24.0, Type { size: SMALL, weight: REGULAR, color: look.soft })
     let first = side_box(g, 0.0)
     fill(box(Rect { x: first.x, y: first.y, w: first.w * 2.0, h: first.h }, 9.0), ink(if look.dark { look.track } else { 0xededed }))
     fill(box(side_box(g, m.side.at), 9.0), ink(look.title))
@@ -220,11 +225,11 @@ priv fn draw_support(g: Grid, look: Look) needs { Mac, std.Unsafe } {
         let mid = b.y + b.h / 2.0
         if i == 2 { glyph("x", b.x + 13.0, mid - 2.0, 15.0, look.title) } else { symbol(if i == 0 { "star" } else { "book" }, b.x + 13.0, mid - 2.0, 16.0, MEDIUM, look.title) }
         pair(b.x + 35.0, mid - 0.5, names[i], notes[i], look)
-        if i < 2 { rule(LINK_AT[i + 1] + g.left - 8.0, b.y + 7.0, 1.0, 27.0, look) }
+        if i < 2 { rule(link_at(g, i + 1) + g.left - 8.0, b.y + 7.0, 1.0, 27.0, look) }
     }
-    let x = g.left + 456.0
+    let x = g.left + made_at(g)
     let mid = LAST_ROW + LAST_TALL / 2.0
-    fill(box(Rect { x, y: LAST_ROW + 17.0, w: g.wide - 468.0, h: 84.0 }, 14.0), ink(if look.dark { 0x222222 } else { 0xf2f2f2 }))
+    fill(box(Rect { x, y: LAST_ROW + 17.0, w: g.wide - made_at(g) - 12.0, h: 84.0 }, 14.0), ink(if look.dark { 0x222222 } else { 0xf2f2f2 }))
     let words = Type { size: 11.0, weight: SEMIBOLD, color: look.title }
     say("Built with", x + 14.0, mid - 9.0, words)
     let after = x + 14.0 + text_width("Built with", words)

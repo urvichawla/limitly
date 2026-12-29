@@ -82,7 +82,9 @@ pub fn new_dashboard(me: Obj) -> Obj needs { Mac, std.Unsafe } {
     Mac.set_behavior(w, FOLLOW_ME)
     Mac.set_content(w, new_view(me, .Dashboard, DASH))
     Mac.set_least(w, Size { w: DASH.w * 0.9, h: DASH.h * 0.9 })
+    Mac.set_shape(w, DASH)
     if !Mac.restore_place(w, text(DASH_PLACE)) { Mac.center(w) }
+    keep_shape(w)
     let _ = Mac.remember_place(w, text(DASH_PLACE))
     let center = Mac.main_center(Mac.center_class())
     for name in ["NSWindowDidResizeNotification", "NSWindowDidMoveNotification", "NSWindowDidBecomeKeyNotification", "NSWindowDidResignKeyNotification"] {
@@ -90,6 +92,17 @@ pub fn new_dashboard(me: Obj) -> Obj needs { Mac, std.Unsafe } {
     }
     Mac.listen(center, me, Mac.sel(c"closed:"), text("NSWindowWillCloseNotification"), .Some(w))
     w
+}
+
+pub fn keep_shape(w: Obj) needs { Mac } {
+    if Mac.is_dragging(w) { return }
+    let f = Mac.frame(w)
+    let v = if Mac.screen(w) is .Some(screen) { Mac.visible_frame(screen) } else { main_screen() }
+    let wide = std.num.min(f.w, f.h * DASH.w / DASH.h)
+    let full = f.h >= v.h - 2.0 && f.x <= v.x + 2.0 && v.w - wide > 4.0
+    if f.w - wide <= 2.0 && !full { return }
+    let x = if full { v.x + (v.w - wide) / 2.0 } else { f.x + (f.w - wide) / 2.0 }
+    Mac.place(w, Rect { x, y: f.y, w: wide, h: f.h }, true)
 }
 
 @c_fn("limitly_closed")
