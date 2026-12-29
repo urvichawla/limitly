@@ -37,7 +37,7 @@ pub const SHOW_MONTH: i64 = 117
 pub const SEE_URGENT: i64 = 118
 pub const SEE_NEXT: i64 = 119
 const CODE: str = "https://github.com/urvichawla/limitly"
-const NEWS: str = "https://x.com"
+const NEWS: str = "https://x.com/UrviChawla20279"
 
 pub const SWITCH_COUNT: u64 = 7
 pub const LOGIN: u64 = 6
