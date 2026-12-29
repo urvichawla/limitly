@@ -1,0 +1,300 @@
+namespace app
+
+pub const OPEN_SETTINGS: i64 = 1
+pub const OPEN_SETTINGS_TOO: i64 = 2
+pub const REFRESH: i64 = 3
+pub const OPEN_DASHBOARD: i64 = 4
+pub const HOME: i64 = 5
+pub const GO_OVERVIEW: i64 = 6
+pub const GO_SETTINGS: i64 = 7
+pub const GO_ABOUT: i64 = 8
+pub const GO_BACK: i64 = 9
+pub const QUIT: i64 = 10
+pub const PICK_RANGE: i64 = 11
+pub const CLOSE_NOTICE: i64 = 12
+pub const PICK_EVERY: i64 = 14
+pub const SWITCH: i64 = 20
+pub const CONNECT: i64 = 40
+pub const DETAIL: i64 = 50
+const SET_RANGE: i64 = 70
+const SET_EVERY: i64 = 74
+pub const SET_THEME: i64 = 80
+pub const SET_BADGE: i64 = 84
+pub const SET_SIDE: i64 = 88
+pub const GO_LIMITS: i64 = 100
+pub const VISIT_CODE: i64 = 102
+pub const VISIT_DOCS: i64 = 103
+pub const VISIT_X: i64 = 104
+pub const VISIT_REPO: i64 = 105
+const CODE: str = "https://github.com/urvichawla/limitly"
+const NEWS: str = "https://x.com"
+
+pub const SWITCH_COUNT: u64 = 7
+pub const LOGIN: u64 = 6
+pub const ALERTS: u64 = 3
+pub const PERCENT: u64 = 4
+pub const WIDGET: u64 = 5
+const ENABLED: i64 = 1
+const JUST_CLOSED: i64 = 250_000_000
+
+pub fn switch_name(i: u64) -> str {
+    match i {
+        0 | 1 | 2 => core.TOOLS[i].name()
+        ALERTS => "Limit Alerts"
+        PERCENT => "Percentage in Menu Bar"
+        WIDGET => "Floating Widget"
+        _ => "Open at Login"
+    }
+}
+
+pub fn switch_note(i: u64) -> str {
+    match i {
+        ALERTS => "Get notified when you’re close to a limit"
+        PERCENT => "Show usage percentage in the menu bar"
+        WIDGET => "Keep a compact widget on screen"
+        _ => "Starts with your Mac"
+    }
+}
+
+priv fn open_site(address: str) needs { Mac } { let _ = Mac.open_url(Mac.workspace(Mac.workspace_class()), Mac.url(Mac.url_class(), text(address))) }
+
+pub fn switch_icon(i: u64) -> str {
+    match i {
+        ALERTS => "bell"
+        PERCENT => "percent"
+        WIDGET => "square.on.square"
+        _ => "power"
+    }
+}
+
+pub fn switch_on(i: u64) -> bool needs { Mac } {
+    match i {
+        0 | 1 | 2 => is_on(core.TOOLS[i])
+        ALERTS => setting(LIMIT_ALERTS) != .Off
+        PERCENT => setting(SHOW_PERCENT) != .Off
+        WIDGET => setting(SHOW_WIDGET) == .On
+        _ => Mac.login_status(login_service()) == ENABLED
+    }
+}
+
+priv fn login_service() -> Obj needs { Mac } {
+    let _ = Mac.load(c"/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement", 1)
+    Mac.login_service(Mac.class(c"SMAppService"))
+}
+
+priv fn toggle_login() needs { Mac } {
+    let service = login_service()
+    let done = if Mac.login_status(service) == ENABLED { Mac.login_off(service, 0) } else { Mac.login_on(service, 0) }
+    if !done { Mac.beep() }
+}
+
+priv fn forget_reading(me: Obj, index: u64) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    s.readings[index] = core.Reading.of(.Waiting, 0)
+    save(me, s)
+}
+
+priv fn toggle(me: Obj, i: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let on = switch_on(i)
+    match i {
+        0 | 1 | 2 => {
+            let t = core.TOOLS[i]
+            if t is .Claude && on && core.is_connected(home()) && !disconnect_claude() { return }
+            set_setting(tool_key(t), !on)
+            forget_reading(me, i)
+            refresh(me)
+        }
+        ALERTS => set_setting(LIMIT_ALERTS, !on)
+        PERCENT => set_setting(SHOW_PERCENT, !on)
+        WIDGET => set_setting(SHOW_WIDGET, !on)
+        _ => toggle_login()
+    }
+}
+
+priv fn connect(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let done = match core.TOOLS[index] {
+        .Claude => connect_claude()
+        .Codex => {
+            open_site("https://openai.com/codex/")
+            false
+        }
+        .OpenCode => connect_opencode()
+    }
+    if !done { return }
+    forget_reading(me, index)
+    refresh(me)
+}
+
+pub fn update_ui(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    if Mac.is_visible(s.popover) { lay_out_popover(me) }
+    if s.dashboard is .Some(w) && Mac.is_visible(w) { lay_out_dashboard(me) }
+    aim(me)
+    show_widget(me)
+    show_icon(me)
+}
+
+pub fn close_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    if !Mac.is_visible(s.popover) { return }
+    Mac.close(s.popover, .None)
+    s.closed_at = std.sys.Clock.wall().ns
+    s.quick = false
+    save(me, s)
+    show_icon(me)
+}
+
+pub fn open_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    opening(me)
+    lay_out_popover(me)
+    pop_open(me)
+    Mac.show_key(state(me).popover, .None)
+    show_icon(me)
+    if now() - state(me).refreshed_at >= 60 { refresh(me) }
+}
+
+pub fn open_dashboard(me: Obj, page: Page) needs { Mac, std.Unsafe, std.sys.Clock } {
+    close_popover(me)
+    let s = state(me)
+    let window = s.dashboard ?? new_dashboard(me)
+    if s.page != page { turn_page(me) }
+    let fresh = !Mac.is_visible(window) || page is .Detail(_)
+    s.dashboard = .Some(window)
+    s.page = page
+    save(me, s)
+    if fresh { opening(me) }
+    if fresh && page is .Settings { settle_knobs(me) }
+    lay_out_dashboard(me)
+    Mac.activate(shared_app(), true)
+    Mac.show_key(window, .None)
+    if now() - s.refreshed_at >= 60 { refresh(me) }
+}
+
+priv fn go(me: Obj, page: Page) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    if s.page != page { turn_page(me) }
+    s.page = page
+    save(me, s)
+}
+
+priv fn show_quick(me: Obj, on: bool) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    s.quick = on
+    save(me, s)
+    if on { settle_knobs(me) }
+}
+
+priv fn pick(me: Obj, view: Obj, at: Point, first: i64, names: Vec<str>, chosen: u64) needs { Mac } {
+    let menu = Mac.autorelease(Mac.new(Mac.menu_class()))
+    for i in 0..names.len() {
+        let item = Mac.autorelease(Mac.init_item(Mac.alloc(Mac.item_class()), text(names[i]), Mac.sel(c"act:"), text("")))
+        Mac.set_target(item, me)
+        Mac.set_tag(item, first + i.to_i64())
+        Mac.set_state(item, if i == chosen { 1 } else { 0 })
+        Mac.add_item(menu, item)
+    }
+    let _ = Mac.pop_up(menu, .None, at, view)
+}
+
+priv fn pick_range(me: Obj, from: Option<Obj>) needs { Mac } {
+    let .Some(view) = from else { return }
+    let names: Vec<str> = []
+    let chosen: u64 = 0
+    for i in 0..RANGES.len() {
+        names.push(range_name(RANGES[i]))
+        if RANGES[i] == range_hours() { chosen = i }
+    }
+    let r = range_box(grid_of(view))
+    pick(me, view, Point { x: r.x + 4.0, y: r.y + r.h + 6.0 }, SET_RANGE, names, chosen)
+}
+
+pub fn wait_name(minutes: i64) -> str { "$minutes min" }
+
+priv fn pick_every(me: Obj, from: Option<Obj>) needs { Mac } {
+    let .Some(view) = from else { return }
+    let .Some(button) = Mac.child(view, PICK_EVERY) else { return }
+    let names: Vec<str> = []
+    let chosen: u64 = 0
+    for i in 0..WAITS.len() {
+        names.push(wait_name(WAITS[i]))
+        if WAITS[i] == wait_minutes() { chosen = i }
+    }
+    let r = Mac.frame(button)
+    pick(me, view, Point { x: r.x, y: r.y + r.h + 4.0 }, SET_EVERY, names, chosen)
+}
+
+priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if tag >= SET_THEME && tag < SET_BADGE {
+        set_number(THEME, tag - SET_THEME)
+        use_theme()
+        return
+    }
+    if tag >= SET_BADGE && tag < SET_SIDE { set_number(BADGE_KIND, tag - SET_BADGE); return }
+    if tag >= SET_SIDE && tag < GO_LIMITS { set_number(BADGE_SIDE, tag - SET_SIDE); return }
+    if tag >= SET_RANGE && tag < SET_RANGE + RANGES.len().to_i64() { set_number(RANGE, RANGES[(tag - SET_RANGE).to_u64()]); return }
+    if tag >= SET_EVERY && tag < SET_THEME { set_number(EVERY, WAITS[(tag - SET_EVERY).to_u64()]); return }
+    if tag >= DETAIL && tag < SET_RANGE {
+        slide_notice(me, false)
+        open_dashboard(me, .Detail((tag - DETAIL).to_u64()))
+        return
+    }
+    if tag >= CONNECT && tag < DETAIL { connect(me, (tag - CONNECT).to_u64()); return }
+    if tag >= SWITCH && tag < CONNECT { toggle(me, (tag - SWITCH).to_u64()); return }
+    match tag {
+        OPEN_SETTINGS => show_quick(me, true)
+        OPEN_SETTINGS_TOO => open_dashboard(me, .Settings)
+        HOME => show_quick(me, false)
+        REFRESH => refresh(me)
+        PICK_EVERY => pick_every(me, view)
+        GO_LIMITS => go(me, .Limits)
+        VISIT_CODE | VISIT_REPO => open_site(CODE)
+        VISIT_DOCS => open_site("$CODE#readme")
+        VISIT_X => open_site(NEWS)
+        OPEN_DASHBOARD | GO_OVERVIEW => open_dashboard(me, .Overview)
+        GO_SETTINGS => go(me, .Settings)
+        GO_ABOUT => go(me, .About)
+        GO_BACK => go(me, .Overview)
+        PICK_RANGE => pick_range(me, view)
+        CLOSE_NOTICE => slide_notice(me, false)
+        QUIT => Mac.quit(shared_app(), .None)
+        _ => {}
+    }
+}
+
+@c_fn("limitly_act")
+pub fn on_act(me: Obj, _cmd: Obj, sender: Obj) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs } {
+        let tag = Mac.tag(sender)
+        let in_menu = tag >= SET_RANGE && tag < SET_THEME || tag == OPEN_DASHBOARD
+        run(me, tag, if in_menu { .None } else { Mac.parent(sender) })
+        update_ui(me)
+    }
+}
+
+@c_fn("limitly_toggle")
+pub fn on_toggle(me: Obj, _cmd: Obj, _sender: Option<Obj>) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        let s = state(me)
+        if Mac.is_visible(s.popover) { close_popover(me); return }
+        if std.sys.Clock.wall().ns - s.closed_at < JUST_CLOSED { return }
+        open_popover(me)
+    }
+}
+
+@c_fn("limitly_left")
+pub fn on_left(me: Obj, _cmd: Obj, _note: Obj) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } { close_popover(me) }
+}
+
+@c_fn("limitly_escape")
+pub fn on_escape(panel: Obj, _cmd: Obj, _sender: Option<Obj>) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } { close_popover(owner_of(Mac.content(panel)).me) }
+}
+
+@c_fn("limitly_reopen")
+pub fn on_reopen(me: Obj, _cmd: Obj, _app: Obj, _visible: bool) -> bool {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        open_dashboard(me, .Overview)
+        false
+    }
+}

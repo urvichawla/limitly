@@ -1,0 +1,5 @@
+Package {
+    name: "hook"
+    entry: "hook.main"
+    deps: [Dep { name: "core" }]
+}

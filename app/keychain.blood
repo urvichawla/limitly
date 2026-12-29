@@ -1,0 +1,26 @@
+namespace app
+
+priv fn entry() -> Obj needs { Mac, std.Unsafe } {
+    let d = Mac.dictionary(Mac.dictionary_class())
+    Mac.put(d, Mac.sec_password().read(), Mac.sec_class().read())
+    Mac.put(d, text("Limitly"), Mac.sec_service().read())
+    Mac.put(d, text("opencode-go"), Mac.sec_account().read())
+    d
+}
+
+pub fn read_key() -> Option<str> needs { Mac, std.Unsafe } {
+    let query = entry()
+    Mac.put(query, Mac.boolean(Mac.number_class(), true), Mac.sec_return().read())
+    let found: u64 = 0
+    if Mac.keychain_find(query, mut found) != 0 || found == 0 { return .None }
+    let data = Mac.autorelease(Obj { raw: found })
+    let .Some(s) = Mac.init_string_from(Mac.alloc(Mac.string_class()), data, UTF8) else { return .None }
+    .Some(string(Mac.autorelease(s)))
+}
+
+pub fn write_key(key: str) -> bool needs { Mac, std.Unsafe } {
+    let _ = Mac.keychain_delete(entry())
+    let item = entry()
+    Mac.put(item, Mac.data(Mac.data_class(), key, key.len()), Mac.sec_value().read())
+    Mac.keychain_add(item, 0) == 0
+}

@@ -1,0 +1,137 @@
+namespace core
+
+pub const HOOK: str = "limitly-statusline"
+const OLD_HOOK: str = "refill-statusline"
+
+pub fn data_dir(home: str) -> str { "$home/Library/Application Support/Limitly" }
+pub fn claude_file(home: str) -> str { "${data_dir(home)}/claude.json" }
+pub fn claude_settings(home: str) -> str { "$home/.claude/settings.json" }
+
+priv fn window_in(limits: std.json.Cursor, key: str, span: Span) -> Option<Window> fails { std.json.Bad } {
+    let .Some(w) = limits.opt_field(key)? else { return .None }
+    .Some(Window { span, used: w.f64_or("used_percentage", 0.0)?, resets_at: w.f64_or("resets_at", 0.0)?.to_i64() })
+}
+
+pub fn from_status_line(input: [u8], now: i64) -> Option<Reading> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(input)
+    if root.opt_field("rate_limits")? is .Some(limits) {
+        let r = Reading.of(.Ready, now)
+        if window_in(limits, "five_hour", .FiveHour)? is .Some(w) { r.push(w) }
+        if window_in(limits, "seven_day", .Weekly)? is .Some(w) { r.push(w) }
+        if r.count > 0 { return .Some(r) }
+    }
+    let .Some(cost) = root.opt_field("cost")? else { return .None }
+    if cost.f64_or("total_api_duration_ms", 0.0)? > 0.0 { .Some(Reading.of(.NoPlan, now)) } else { .None }
+}
+
+pub fn encode_claude(r: Reading) -> str {
+    let out = "{\"at\":${r.at}"
+    for i in 0..r.count {
+        let w = r.windows[i]
+        let key = if w.span is .FiveHour { "five_hour" } else { "seven_day" }
+        out.push(",\"$key\":{\"used_percentage\":${w.used},\"resets_at\":${w.resets_at}}")
+    }
+    out.push("}")
+    out
+}
+
+pub fn decode_claude(text: [u8]) -> Reading fails { std.json.Bad } {
+    let root = std.json.Cursor.new(text)
+    let r = Reading.of(.Ready, root.i64_or("at", 0)?)
+    if window_in(root, "five_hour", .FiveHour)? is .Some(w) { r.push(w) }
+    if window_in(root, "seven_day", .Weekly)? is .Some(w) { r.push(w) }
+    if r.count == 0 { Reading.of(.NoPlan, r.at) } else { r }
+}
+
+pub fn status_line(r: Reading, now: i64) -> str {
+    let out = ""
+    for i in 0..r.count {
+        let w = r.windows[i]
+        if i > 0 { out.push("  ·  ") }
+        out.push("${w.span.name()} ${w.used_percent(now)}% used")
+    }
+    out
+}
+
+pub fn read_claude(home: str) -> Reading needs { std.sys.Fs } {
+    let connected = is_connected(home)
+    try {
+        let r = decode_claude(std.sys.Fs.read(claude_file(home))?)?
+        if connected || r.count > 0 { r } else { Reading.of(.NotConnected, 0) }
+    } catch {
+        std.sys.IoError { .. } | std.json.Bad { .. } => Reading.of(if connected { .Waiting } else { .NotConnected }, 0)
+    }
+}
+
+pub fn is_connected(home: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(claude_settings(home))?.contains(HOOK) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => false
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SetupError { HasStatusLine, NotReadable }
+
+priv fn hook_entry(command: str) -> str {
+    "\n  \"statusLine\": {\"type\": \"command\", \"command\": ${std.json.encode<str>("\"$command\"")}}"
+}
+
+pub fn add_hook(settings: str, command: str) -> str fails { SetupError } {
+    let text: str = if settings.trim().is_empty() { "{}\n" } else { settings.clone() }
+    try {
+        let root = std.json.Cursor.new(text)
+        if !(root.kind()? is .Object) { fail SetupError.NotReadable }
+        if root.get_field("statusLine")? is .Some(_) { fail SetupError.HasStatusLine }
+        let end = root
+        let empty = end.next_field()? is .None
+        let brace = text.find("{")?
+        let tail = if empty { "\n" } else { "," }
+        let out = "${text[0..brace + 1]}${hook_entry(command)}$tail${text[brace + 1..text.len()]}"
+        let _ = std.json.Cursor.new(out).field("statusLine")?
+        out
+    } catch {
+        std.json.Bad { .. } | NotFound { .. } => fail SetupError.NotReadable
+        SetupError.HasStatusLine => fail SetupError.HasStatusLine
+        SetupError.NotReadable => fail SetupError.NotReadable
+    }
+}
+
+pub fn remove_hook(settings: str, command: str) -> str {
+    let entry = hook_entry(command)
+    let with_comma = "$entry,"
+    if settings.contains(with_comma) { return settings.replace(with_comma, "") }
+    settings.replace("$entry\n", "")
+}
+
+priv fn drop_old_hook(settings: str) -> str {
+    let out = ""
+    let dropped = false
+    for line in settings.lines() {
+        if !dropped && line.trim().starts_with("\"statusLine\"") && line.contains(OLD_HOOK) && line.trim().ends_with("},") {
+            dropped = true
+            continue
+        }
+        out.push(line)
+        out.push("\n")
+    }
+    if dropped { out } else { settings.clone() }
+}
+
+pub fn connect_claude(home: str, command: str) needs { std.sys.Fs } fails { SetupError, std.sys.IoError } {
+    let path = claude_settings(home)
+    let before = if std.sys.Fs.exists(path)? {
+        try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => fail SetupError.NotReadable, e => fail e }
+    } else { "" }
+    let after = add_hook(drop_old_hook(before), command)?
+    std.sys.Fs.make_dir_all("$home/.claude")?
+    if !before.is_empty() { std.sys.write_text("$path.before-limitly", before)? }
+    std.sys.write_text(std.sys.Fs.resolve(path) ?? path, after)?
+}
+
+pub fn disconnect_claude(home: str, command: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = claude_settings(home)
+    if !std.sys.Fs.exists(path)? { return }
+    let before = std.sys.Fs.read_text(path)?
+    let after = remove_hook(before, command)
+    if after != before { std.sys.write_text(std.sys.Fs.resolve(path) ?? path, after)? }
+}

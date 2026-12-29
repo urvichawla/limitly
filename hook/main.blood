@@ -1,0 +1,21 @@
+namespace hook
+
+const MAX_INPUT: u64 = 4_194_304
+
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        try {
+            let home = std.os.env("HOME")?
+            let input = std.bytes.Bytes.new()
+            while std.sys.Stdio.read_in(mut input)? > 0 && input.len() < MAX_INPUT {}
+            let now = std.sys.Clock.wall().ns / 1_000_000_000
+            let .Some(reading) = core.from_status_line(input, now)? else { return 0 }
+            std.sys.Fs.make_dir_all(core.data_dir(home))?
+            std.sys.Fs.write_atomic(core.claude_file(home), core.encode_claude(reading))?
+            std.sys.Stdio.write_out(core.status_line(reading, now))?
+            0
+        } catch {
+            NotFound { .. } | std.sys.IoError { .. } | std.json.Bad { .. } => 1
+        }
+    }
+}

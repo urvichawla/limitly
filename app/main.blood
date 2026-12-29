@@ -1,0 +1,86 @@
+namespace app
+
+const ACCESSORY: i64 = 1
+const FITS: f64 = -1.0
+const MINUTE: f64 = 60.0
+const MOUSE_DOWN: i64 = 2 + 8
+
+priv fn build_owner() -> Obj needs { Mac } {
+    let c = Mac.new_class(Mac.object_class(), c"LimitlyOwner", 0)
+    add_method(c, c"act:", Mac.at_act().raw(), c"v@:@")
+    add_method(c, c"toggle:", Mac.at_toggle().raw(), c"v@:@")
+    add_method(c, c"closed:", Mac.at_closed().raw(), c"v@:@")
+    add_method(c, c"frame:", Mac.at_frame().raw(), c"v@:@")
+    add_method(c, c"resized:", Mac.at_resized().raw(), c"v@:@")
+    add_method(c, c"minute:", Mac.at_minute().raw(), c"v@:@")
+    add_method(c, c"tidy:", Mac.at_tidy().raw(), c"v@:@")
+    add_method(c, c"expire:", Mac.at_expire().raw(), c"v@:@")
+    add_method(c, c"windowDidResignKey:", Mac.at_left().raw(), c"v@:@")
+    add_method(c, c"applicationShouldHandleReopen:hasVisibleWindows:", Mac.at_reopen().raw(), c"B@:@B")
+    Mac.finish_class(c)
+    Mac.init(Mac.create(c, std.mem.size_of<State>() + std.mem.size_of<Motion>()))
+}
+
+priv fn add_menu(bar: Obj, items: [(str, std.ffi.CStr, str)]) needs { Mac } {
+    let menu = Mac.autorelease(Mac.new(Mac.menu_class()))
+    for i in items { Mac.add_item(menu, Mac.autorelease(Mac.init_item(Mac.alloc(Mac.item_class()), text(i.0), Mac.sel(i.1), text(i.2)))) }
+    let holder = Mac.autorelease(Mac.new(Mac.item_class()))
+    Mac.set_submenu(holder, menu)
+    Mac.add_item(bar, holder)
+}
+
+priv fn build_shortcuts(me: Obj) needs { Mac } {
+    let bar = Mac.autorelease(Mac.new(Mac.menu_class()))
+    let open = Mac.autorelease(Mac.init_item(Mac.alloc(Mac.item_class()), text("Open Dashboard"), Mac.sel(c"act:"), text(",")))
+    Mac.set_target(open, me)
+    Mac.set_tag(open, OPEN_DASHBOARD)
+    let app = Mac.autorelease(Mac.new(Mac.menu_class()))
+    Mac.add_item(app, open)
+    let first = Mac.autorelease(Mac.new(Mac.item_class()))
+    Mac.set_submenu(first, app)
+    Mac.add_item(bar, first)
+    add_menu(bar, [("Close", c"performClose:", "w"), ("Quit Limitly", c"terminate:", "q")])
+    add_menu(bar, [("Cut", c"cut:", "x"), ("Copy", c"copy:", "c"), ("Paste", c"paste:", "v"), ("Select All", c"selectAll:", "a")])
+    Mac.set_main_menu(shared_app(), bar)
+}
+
+priv fn repeat(me: Obj, seconds: f64, name: std.ffi.CStr) needs { Mac } {
+    Mac.set_tolerance(Mac.every(Mac.timer_class(), seconds, me, Mac.sel(name), .None, true), seconds / 5.0)
+}
+
+priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let item = Mac.retain(Mac.new_item(Mac.bar(Mac.bar_class()), FITS))
+    let button = Mac.button(item)
+    Mac.set_target(button, me)
+    Mac.set_action(button, Mac.sel(c"toggle:"))
+    let _ = Mac.send_on(button, MOUSE_DOWN)
+    let waiting = core.Reading.of(.Waiting, 0)
+    save(me, State {
+        button
+        popover: new_panel(me, .Popover)
+        widget: new_panel(me, .Widget)
+        notice: new_panel(me, .Notice)
+        readings: [waiting, waiting, waiting]
+    })
+    start_motion(me)
+    settle_knobs(me)
+    update_ui(me)
+    refresh(me)
+    repeat(me, MINUTE, c"minute:")
+}
+
+pub fn main() {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let pool = Mac.pool_push()
+        let app = shared_app()
+        let _ = Mac.set_policy(app, ACCESSORY)
+        build_window_classes()
+        let me = build_owner()
+        build_shortcuts(me)
+        Mac.set_delegate(app, me)
+        use_theme()
+        start(me)
+        Mac.pool_pop(pool)
+        Mac.run(app)
+    }
+}

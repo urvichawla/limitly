@@ -1,0 +1,203 @@
+namespace app
+
+const SCALE: f64 = 0.9
+const WIDTH: f64 = 380.0
+const QUICK_WIDTH: f64 = 326.0
+const TOP: f64 = 16.0
+const HEADER: f64 = 88.0
+const ROW: f64 = 75.0
+const QUICK_HEADER: f64 = 54.0
+const QUICK_ROW: f64 = 40.0
+const CORNER: f64 = 20.0
+const ARROW: f64 = 88.0
+const EDGE_GAP: f64 = 8.0
+
+priv fn end_of_rows() -> f64 needs { Mac } { TOP + HEADER + ROW * std.num.max(shown_tools().count, 1).to_f64() + 8.0 }
+priv fn quick_line(i: u64) -> Rect {
+    let gap = if i < core.TOOLS.len() { 8.0 } else { 15.0 }
+    Rect { x: 6.0, y: TOP + QUICK_HEADER + gap + QUICK_ROW * i.to_f64(), w: QUICK_WIDTH - 12.0, h: QUICK_ROW }
+}
+priv fn wait_spot() -> Rect {
+    let b = quick_line(core.TOOLS.len())
+    Rect { x: QUICK_WIDTH - 22.0 - 84.0, y: b.y + 5.0, w: 84.0, h: 30.0 }
+}
+
+priv fn size_of_popover(s: State) -> Size needs { Mac } {
+    if s.quick { return Size { w: QUICK_WIDTH, h: TOP + QUICK_HEADER + QUICK_ROW * 5.0 + 24.0 } }
+    Size { w: WIDTH, h: end_of_rows() + 150.0 }
+}
+
+pub fn row_note(t: core.Tool, r: core.Reading, now: i64, short: bool) -> str needs { Mac } {
+    let .Some(w) = r.fullest(now) else { return core.status_note(t, r.status) }
+    if r.status is .Unreachable { return core.status_note(t, r.status) }
+    let name = w.span.name()
+    if now - r.at > 3_600 && !w.has_reset(now) { return "$name • seen ${core.time_ago(now - r.at)}" }
+    let alarm = w.warning(now)
+    if short {
+        let line = core.reset_line(w, now, zone())
+        return if alarm.is_empty() { line } else { "$alarm • $line" }
+    }
+    let line = core.window_line(w, now, zone())
+    if alarm.is_empty() { line } else { line.replace(name, alarm) }
+}
+
+pub fn row_spoken(t: core.Tool, r: core.Reading, now: i64) -> str needs { Mac } {
+    let used = if r.fullest(now) is .Some(w) { ", ${w.used_percent(now)}% used" } else { "" }
+    "${core.title(t, r)}$used, ${row_note(t, r, now, false)}"
+}
+
+pub fn lay_out_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    let view = Mac.content(s.popover)
+    let at = now()
+    let size = size_of_popover(s)
+    let .Some(home) = Mac.view_window(s.button) else { return }
+    let spot = Mac.frame(home)
+    let left = spot.x + spot.w / 2.0 - ARROW * SCALE
+    let v = if Mac.screen(home) is .Some(screen) { Mac.visible_frame(screen) } else { main_screen() }
+    let top = std.num.min(spot.y, v.y + v.h)
+    left = std.num.max(v.x + EDGE_GAP, std.num.min(left, v.x + v.w - size.w * SCALE - EDGE_GAP))
+    s.arrow = std.num.clamp((spot.x + spot.w / 2.0 - left) / SCALE, CORNER + 19.0, size.w - CORNER - 17.0)
+    save(me, s)
+    fit(s.popover, Point { x: left, y: top - size.h * SCALE }, size, SCALE)
+    start_buttons(view)
+    let gear = Rect { x: size.w - 56.0, y: TOP + if s.quick { 9.0 } else { 20.0 }, w: 36.0, h: 36.0 }
+    if s.quick {
+        hot(view, me, HOME, gear, "Close settings")
+        for i in 0..core.TOOLS.len() { hot(view, me, SWITCH + i.to_i64(), quick_line(i), switch_spoken(i)) }
+        hot(view, me, PICK_EVERY, wait_spot(), "Refresh interval, ${wait_name(wait_minutes())}")
+        hot(view, me, SWITCH + LOGIN.to_i64(), quick_line(core.TOOLS.len() + 1), switch_spoken(LOGIN))
+        return
+    }
+    hot(view, me, OPEN_SETTINGS, gear, "Quick settings")
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let t = core.TOOLS[index]
+        let r = s.readings[index]
+        let y = TOP + HEADER + ROW * i.to_f64()
+        if has_offer(t, r.status) {
+            hot(view, me, CONNECT + index.to_i64(), Rect { x: size.w - 112.0, y: y + 23.0, w: 88.0, h: 30.0 }, "${offer(t, r.status)} ${t.name()}")
+        } else {
+            hot(view, me, DETAIL + index.to_i64(), Rect { x: 8.0, y: y + 7.0, w: size.w - 16.0, h: ROW - 4.0 }, row_spoken(t, r, at))
+        }
+    }
+    let y = end_of_rows()
+    hot(view, me, OPEN_DASHBOARD, Rect { x: 8.0, y: y + 14.0, w: size.w - 16.0, h: 36.0 }, "Open Dashboard")
+    hot(view, me, OPEN_SETTINGS_TOO, Rect { x: 8.0, y: y + 51.0, w: size.w - 16.0, h: 36.0 }, "Settings")
+    hot(view, me, QUIT, Rect { x: 8.0, y: y + 101.0, w: size.w - 16.0, h: 40.0 }, "Quit Limitly")
+}
+
+priv fn switch_spoken(i: u64) -> str needs { Mac } { "${switch_name(i)}, ${if switch_on(i) { "on" } else { "off" }}" }
+
+priv fn body_path(w: f64, h: f64, arrow: f64) -> Obj needs { Mac } {
+    let p = Mac.new_path(Mac.path_class())
+    let e = 0.5
+    let r = CORNER
+    Mac.move_pen(p, Point { x: r, y: TOP + e })
+    Mac.line(p, Point { x: arrow - 15.0, y: TOP + e })
+    Mac.line(p, Point { x: arrow, y: 1.0 })
+    Mac.line(p, Point { x: arrow + 15.0, y: TOP + e })
+    Mac.arc(p, Point { x: w - e - r, y: TOP + e + r }, r, -90.0, 0.0)
+    Mac.arc(p, Point { x: w - e - r, y: h - e - r }, r, 0.0, 90.0)
+    Mac.arc(p, Point { x: e + r, y: h - e - r }, r, 90.0, 180.0)
+    Mac.arc(p, Point { x: e + r, y: TOP + e + r }, r, 180.0, 270.0)
+    Mac.close_path(p)
+    p
+}
+
+priv fn health_words(s: State, at: i64) -> str needs { Mac } {
+    match health(s, at) {
+        .Live => "All good"
+        .Old(when) => "Updated ${core.time_ago(at - when)}"
+        .Trouble(index) => "${core.TOOLS[index].name()} needs a look"
+        .Empty => "No data yet"
+    }
+}
+
+priv fn draw_row(s: State, m: Motion, index: u64, y: f64, look: Look, at: i64) needs { Mac, std.Unsafe } {
+    let t = core.TOOLS[index]
+    let r = s.readings[index]
+    let right = WIDTH - 24.0
+    let line = y + 38.0
+    let name = Type { size: 17.0, weight: SEMIBOLD, color: look.title }
+    let title = core.title(t, r)
+    logo(t, 39.0, y + 40.0, 33.0, look)
+    say(title, 77.0, line, name)
+    let loud = if r.fullest(at) is .Some(w) { !w.warning(at).is_empty() } else { false }
+    say(row_note(t, r, at, true), 77.0, y + 62.0, Type { size: 14.5, weight: if loud { SEMIBOLD } else { REGULAR }, color: if loud { look.title } else { look.soft } })
+    if has_offer(t, r.status) {
+        offer_button(offer(t, r.status), right - 88.0, line, look)
+        return
+    }
+    let .Some(w) = r.fullest(at) else { return }
+    let used = m.bars[index].at
+    let start = std.num.max(200.0, 77.0 + text_width(title, name) + 12.0)
+    bar(start, line + 1.0, right - 54.0 - start, used, look)
+    let percent = whole(std.num.min(used, w.used_percent(at).to_f64()))
+    say_right("$percent%", right, line + 0.5, Type { size: 17.5, weight: SEMIBOLD, color: look.title })
+}
+
+priv fn draw_quick(m: Motion, look: Look) needs { Mac, std.Unsafe } {
+    let w = QUICK_WIDTH
+    live_mark(m, 38.0, TOP + 28.0, 14.0, look)
+    say("Limitly", 64.0, TOP + 28.0, Type { size: 20.0, weight: SEMIBOLD, color: look.title })
+    symbol("gearshape.fill", w - 38.0, TOP + 27.0, 18.0, REGULAR, look.title)
+    rule(0.0, TOP + QUICK_HEADER, w, 1.0, look)
+    let words = Type { size: 16.0, weight: REGULAR, color: look.title }
+    let tools = core.TOOLS.len()
+    for i in 0..tools {
+        let mid = quick_line(i).y + QUICK_ROW / 2.0
+        logo(core.TOOLS[i], 39.0, mid, 28.0, look)
+        say(switch_name(i), 74.0, mid, words)
+        knob(w - 62.0, mid, std.num.clamp(m.knobs[i].at, 0.0, 1.0), look)
+    }
+    rule(20.0, quick_line(tools).y - 4.0, w - 40.0, 1.0, look)
+    let wait = wait_spot()
+    symbol("arrow.clockwise", 38.0, wait.y + 14.0, 17.0, MEDIUM, look.soft)
+    say("Refresh Interval", 74.0, wait.y + 15.0, words)
+    choice(wait, wait_name(wait_minutes()), look)
+    let last = quick_line(tools + 1).y + QUICK_ROW / 2.0
+    symbol("power", 38.0, last, 17.0, MEDIUM, look.soft)
+    say(switch_name(LOGIN), 74.0, last, words)
+    knob(w - 62.0, last, std.num.clamp(m.knobs[LOGIN].at, 0.0, 1.0), look)
+}
+
+priv fn draw_command(icon: str, name: str, keys: str, y: f64, look: Look) needs { Mac, std.Unsafe } {
+    symbol(icon, 43.0, y, 17.0, REGULAR, look.soft)
+    say(name, 77.0, y, Type { size: 16.5, weight: REGULAR, color: look.title })
+    say_right(keys, WIDTH - 24.0, y, Type { size: 16.0, weight: REGULAR, color: look.soft })
+}
+
+pub fn draw_popover(me: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    let m = motion(me)
+    let at = now()
+    let size = size_of_popover(s)
+    let w = size.w
+    let body = body_path(w, size.h, s.arrow)
+    fill(body, ink(look.page))
+    stroke(body, ink(look.line), 1.0)
+    if s.quick {
+        draw_quick(m, look)
+        return
+    }
+    live_mark(m, 42.0, TOP + 40.0, 16.0, look)
+    say("Limitly", 77.0, TOP + 37.0, Type { size: 20.0, weight: SEMIBOLD, color: look.title })
+    say(health_words(s, at), 77.0, TOP + 63.0, Type { size: BODY, weight: REGULAR, color: look.soft })
+    symbol("gearshape", w - 38.0, TOP + 38.0, 18.0, REGULAR, look.soft)
+    rule(0.0, TOP + HEADER, w, 1.0, look)
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        enter(m, i, 0.0, 14.0)
+        draw_row(s, m, tools.at[i], TOP + HEADER + ROW * i.to_f64(), look, at)
+        leave()
+    }
+    if tools.count == 0 { say("Turn on a tool in Settings", 32.0, TOP + HEADER + ROW / 2.0, Type { size: BODY, weight: REGULAR, color: look.soft }) }
+    let y = end_of_rows()
+    rule(20.0, y, w - 40.0, 1.0, look)
+    draw_command("chart.bar", "Open Dashboard", "⌘ ,", y + 32.0, look)
+    draw_command("gearshape", "Settings", "", y + 69.0, look)
+    rule(0.0, y + 94.0, w, 1.0, look)
+    draw_command("rectangle.portrait.and.arrow.right", "Quit Limitly", "⌘ Q", y + 121.0, look)
+}

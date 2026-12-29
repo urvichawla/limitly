@@ -1,0 +1,6 @@
+namespace app
+
+pub fn alert_if_low(me: Obj, index: u64, fresh: core.Reading, last: core.Reading) needs { Mac, std.Unsafe, std.sys.Clock } {
+    if setting(LIMIT_ALERTS) == .Off { return }
+    if fresh.new_low(last, now()) is .Some(w) { show_notice(me, index, w) }
+}

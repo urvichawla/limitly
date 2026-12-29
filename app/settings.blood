@@ -1,0 +1,257 @@
+namespace app
+
+const TOP_ROW: f64 = 123.0
+const TOP_TALL: f64 = 249.0
+const LEFT_CARD: f64 = 413.0
+const RIGHT_CARD: f64 = 428.0
+const LINE: f64 = 49.5
+const TOOL_LINE: f64 = 66.0
+const FACE_ROW: f64 = 389.0
+const FACE_TALL: f64 = 172.0
+const FACE_CARD: f64 = 354.0
+const STYLE_CARD: f64 = 368.0
+const TILE_TOP: f64 = 453.0
+const TILE_TALL: f64 = 91.0
+const TILE: f64 = 99.0
+const TILE_STEP: f64 = 110.0
+const BADGE: f64 = 85.0
+const BADGE_STEP: f64 = 95.0
+const SIDES: f64 = 330.0
+const LAST_ROW: f64 = 578.0
+const LAST_TALL: f64 = 117.0
+const LINK_AT: [f64; 3] = [18.0, 172.0, 330.0]
+const SKY: u32 = 0xcfcfcf
+const HEART: u32 = 0xe8364a
+const SNOW: u32 = 0xffffff
+const COAL: u32 = 0x0a0a0a
+const PALE: u32 = 0xe6e6e6
+const DEEP: u32 = 0x161616
+const NAME: f64 = 14.5
+const SMALL: f64 = 12.5
+
+priv fn right_wide(g: Grid) -> f64 { g.wide - RIGHT_CARD }
+priv fn prefer_line(g: Grid, i: u64) -> Rect { Rect { x: g.left + RIGHT_CARD, y: TOP_ROW + 50.0 + LINE * i.to_f64(), w: right_wide(g), h: LINE } }
+priv fn switch_line(g: Grid, i: u64) -> Rect {
+    let tools = core.TOOLS.len()
+    if i >= tools { return prefer_line(g, i - tools) }
+    Rect { x: g.left, y: TOP_ROW + 50.0 + TOOL_LINE * i.to_f64(), w: LEFT_CARD, h: TOOL_LINE }
+}
+priv fn every_box(g: Grid) -> Rect {
+    let b = prefer_line(g, 3)
+    Rect { x: b.x + b.w - 98.0, y: b.y + b.h / 2.0 - 15.0, w: 80.0, h: 30.0 }
+}
+priv fn theme_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + 18.0 + TILE_STEP * i.to_f64(), y: TILE_TOP, w: TILE, h: TILE_TALL } }
+priv fn badge_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + STYLE_CARD + 17.0 + BADGE_STEP * i.to_f64(), y: TILE_TOP, w: BADGE, h: TILE_TALL } }
+priv fn side_box(g: Grid, i: f64) -> Rect { Rect { x: g.left + STYLE_CARD + SIDES + 65.0 * i, y: TILE_TOP + 41.0, w: 65.0, h: 30.0 } }
+priv fn link_spot(g: Grid, i: u64) -> Rect { Rect { x: g.left + LINK_AT[i], y: LAST_ROW + 66.0, w: 134.0, h: 42.0 } }
+priv fn code_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 143.0, y: LAST_ROW + 45.0, w: 121.0, h: 28.0 } }
+
+pub fn lay_out_settings(view: Obj, me: Obj, g: Grid) needs { Mac } {
+    for i in 0..LOGIN { hot(view, me, SWITCH + i.to_i64(), switch_line(g, i), "${switch_name(i)}, ${if switch_on(i) { "on" } else { "off" }}") }
+    hot(view, me, PICK_EVERY, every_box(g), "Refresh interval, ${wait_name(wait_minutes())}")
+    for i in 0..THEMES.len() { hot(view, me, SET_THEME + i.to_i64(), theme_tile(g, i), "${THEMES[i]} appearance${if theme() == i { ", chosen" } else { "" }}") }
+    for i in 0..BADGES.len() { hot(view, me, SET_BADGE + i.to_i64(), badge_tile(g, i), "${BADGES[i]} menu bar style${if badge_kind() == i { ", chosen" } else { "" }}") }
+    for i in 0..2 { hot(view, me, SET_SIDE + i.to_i64(), side_box(g, i.to_f64()), "Icon on the ${if i == 0 { "left" } else { "right" }}${if badge_side() == i { ", chosen" } else { "" }}") }
+    hot(view, me, VISIT_CODE, link_spot(g, 0), "Open source, star us on GitHub")
+    hot(view, me, VISIT_DOCS, link_spot(g, 1), "Documentation, read the docs")
+    hot(view, me, VISIT_X, link_spot(g, 2), "Follow us on X")
+    hot(view, me, VISIT_REPO, code_box(g), "View on GitHub")
+}
+
+priv fn heading(x: f64, y: f64, icon: str, name: str, note: str, look: Look) needs { Mac, std.Unsafe } {
+    symbol(icon, x + 29.0, y + if note.is_empty() { 0.0 } else { 8.0 }, 19.0, MEDIUM, look.title)
+    say(name, x + if note.is_empty() { 48.0 } else { 51.0 }, y, Type { size: 16.0, weight: SEMIBOLD, color: look.title })
+    if !note.is_empty() { say(note, x + 51.0, y + 19.0, Type { size: SMALL, weight: REGULAR, color: look.soft }) }
+}
+
+priv fn pair(x: f64, mid: f64, name: str, note: str, look: Look) needs { Mac, std.Unsafe } {
+    say(name, x, mid - 9.0, Type { size: NAME, weight: MEDIUM, color: look.title })
+    say(note, x, mid + 9.5, Type { size: SMALL, weight: REGULAR, color: look.soft })
+}
+
+priv fn limits_of(s: State, i: u64) -> str needs { Mac } {
+    let t = core.TOOLS[i]
+    let r = s.readings[i]
+    if is_on(t) && !(r.status is .Ready) && !(r.status is .Waiting) { return core.status_note(t, r.status) }
+    if t is .Codex { "Weekly limit" } else { "5h session • Weekly limit" }
+}
+
+priv fn tick(r: Rect, look: Look) needs { Mac } {
+    stroke(box(Rect { x: r.x + 0.75, y: r.y + 0.75, w: r.w - 1.5, h: r.h - 1.5 }, 12.0), ink(look.title), 1.5)
+    dot(r.x + r.w - 14.0, r.y + 14.0, 8.5, look.title)
+    symbol("checkmark", r.x + r.w - 14.0, r.y + 14.0, 8.0, BOLD, look.page)
+}
+
+priv fn tile(r: Rect, name: str, back: u32, look: Look) -> Rect needs { Mac, std.Unsafe } {
+    card(r, 12.0, look)
+    let inner = Rect { x: r.x + 8.0, y: r.y + 8.0, w: r.w - 16.0, h: 53.0 }
+    fill(box(inner, 8.0), ink(back))
+    say_middle(name, r.x + r.w / 2.0, r.y + 75.5, Type { size: 13.5, weight: MEDIUM, color: look.title })
+    inner
+}
+
+priv fn tiny_lines(x: f64, y: f64, w: f64, color: u32) needs { Mac } {
+    fill(box(Rect { x, y, w, h: 3.0 }, 1.5), ink(color))
+    fill(box(Rect { x, y: y + 7.0, w: w * 0.72, h: 3.0 }, 1.5), ink(color))
+}
+
+priv fn tiny_window(r: Rect, strip: u32, body: u32, words: u32) needs { Mac } {
+    fill(box(r, 5.0), ink(strip))
+    let cut = r.y + 9.0
+    fill(box(Rect { x: r.x, y: cut, w: r.w, h: r.h - 9.0 }, 5.0), ink(body))
+    fill(box(Rect { x: r.x, y: cut, w: r.w, h: 6.0 }, 0.0), ink(body))
+    tiny_lines(r.x + 8.0, r.y + 17.0, r.w - 16.0, words)
+}
+
+priv fn split_window(r: Rect) needs { Mac } {
+    fill(box(r, 9.0), ink(SNOW))
+    tiny_lines(r.x + 7.0, r.y + 14.0, 23.0, 0xd6d6d6)
+    let p = Mac.new_path(Mac.path_class())
+    let right = r.x + r.w
+    let low = r.y + r.h
+    let mid = r.x + r.w / 2.0
+    Mac.move_pen(p, Point { x: mid + 7.0, y: r.y })
+    Mac.arc(p, Point { x: right - 9.0, y: r.y + 9.0 }, 9.0, -90.0, 0.0)
+    Mac.arc(p, Point { x: right - 9.0, y: low - 9.0 }, 9.0, 0.0, 90.0)
+    Mac.line(p, Point { x: mid - 7.0, y: low })
+    Mac.close_path(p)
+    fill(p, ink(DEEP))
+}
+
+priv fn draw_theme_tile(g: Grid, i: u64, look: Look) needs { Mac, std.Unsafe } {
+    let r = theme_tile(g, i)
+    let pale = if look.dark { 0x3a3a3a } else { PALE }
+    let inner = tile(r, THEMES[i], if i == 2 { COAL } else { pale }, look)
+    let small = Rect { x: inner.x + 9.0, y: inner.y + 8.0, w: inner.w - 18.0, h: inner.h - 16.0 }
+    match i {
+        0 => split_window(small)
+        1 => tiny_window(small, SKY, SNOW, 0xe2e2e2)
+        _ => {
+            tiny_window(small, 0x333333, 0x171717, 0x333333)
+            stroke(box(small, 5.0), ink(0x333333), 1.0)
+        }
+    }
+    if theme() == i { tick(r, look) }
+}
+
+priv fn draw_badge_tile(g: Grid, i: u64, look: Look) needs { Mac, std.Unsafe } {
+    let r = badge_tile(g, i)
+    let inner = tile(r, BADGES[i], if look.dark { 0x262626 } else { 0xf0f0f0 }, look)
+    let x = inner.x + inner.w / 2.0
+    let y = inner.y + inner.h / 2.0
+    match i {
+        0 => {
+            dot(x, y, 15.5, look.title)
+            star(x, y, 15.0, look.page)
+        }
+        1 => symbol("chart.bar", x, y, 21.0, MEDIUM, look.title)
+        _ => dot(x, y, 7.5, look.title)
+    }
+    if badge_kind() == i { tick(r, look) }
+}
+
+priv fn draw_tools(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
+    card(Rect { x: g.left, y: TOP_ROW, w: LEFT_CARD, h: TOP_TALL }, 14.0, look)
+    heading(g.left, TOP_ROW + 28.0, "cube", "Enabled Providers", "", look)
+    say_right("Toggle the tools you want to track", g.left + LEFT_CARD - 19.0, TOP_ROW + 28.0, Type { size: SMALL, weight: REGULAR, color: look.soft })
+    for i in 0..core.TOOLS.len() {
+        let b = switch_line(g, i)
+        let mid = b.y + b.h / 2.0
+        rule(b.x + 18.0, b.y, b.w - 37.0, 1.0, look)
+        logo(core.TOOLS[i], b.x + 32.0, mid, 28.0, look)
+        pair(b.x + 64.0, mid, core.TOOLS[i].name(), limits_of(s, i), look)
+        knob(b.x + b.w - 59.0, mid, std.num.clamp(m.knobs[i].at, 0.0, 1.0), look)
+    }
+}
+
+priv fn draw_prefer(m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
+    let x = g.left + RIGHT_CARD
+    card(Rect { x, y: TOP_ROW, w: right_wide(g), h: TOP_TALL }, 14.0, look)
+    heading(x, TOP_ROW + 28.0, "slider.horizontal.3", "General Preferences", "", look)
+    rule(x + 18.0, TOP_ROW + 50.0, right_wide(g) - 36.0, 1.0, look)
+    let tools = core.TOOLS.len()
+    for i in tools..LOGIN {
+        let b = switch_line(g, i)
+        let mid = b.y + b.h / 2.0
+        symbol(switch_icon(i), x + 28.0, mid, 17.0, MEDIUM, look.title)
+        pair(x + 57.0, mid, switch_name(i), switch_note(i), look)
+        knob(b.x + b.w - 58.0, mid, std.num.clamp(m.knobs[i].at, 0.0, 1.0), look)
+    }
+    let b = every_box(g)
+    let mid = b.y + b.h / 2.0
+    symbol("arrow.clockwise", x + 28.0, mid, 17.0, MEDIUM, look.title)
+    pair(x + 57.0, mid, "Refresh Interval", "How often to check usage", look)
+    card(b, 15.0, look)
+    say(wait_name(wait_minutes()), b.x + 14.0, mid, Type { size: 13.5, weight: MEDIUM, color: look.title })
+    symbol("chevron.down", b.x + b.w - 17.0, mid + 0.5, 9.0, SEMIBOLD, look.title)
+}
+
+priv fn draw_faces(g: Grid, look: Look) needs { Mac, std.Unsafe } {
+    card(Rect { x: g.left, y: FACE_ROW, w: FACE_CARD, h: FACE_TALL }, 14.0, look)
+    heading(g.left, FACE_ROW + 24.0, "paintbrush.pointed", "Appearance", "Choose how Limitly looks", look)
+    for i in 0..THEMES.len() { draw_theme_tile(g, i, look) }
+}
+
+priv fn draw_badges(m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
+    let x = g.left + STYLE_CARD
+    card(Rect { x, y: FACE_ROW, w: g.wide - STYLE_CARD, h: FACE_TALL }, 14.0, look)
+    heading(x, FACE_ROW + 24.0, "menubar.rectangle", "Menu Bar Style", "Customize the menu bar indicator", look)
+    for i in 0..BADGES.len() { draw_badge_tile(g, i, look) }
+    rule(x + 312.0, TILE_TOP, 1.0, TILE_TALL - 2.0, look)
+    say("Position", x + SIDES, TILE_TOP + 5.0, Type { size: NAME, weight: MEDIUM, color: look.title })
+    say("Place the indicator", x + SIDES, TILE_TOP + 24.0, Type { size: SMALL, weight: REGULAR, color: look.soft })
+    let first = side_box(g, 0.0)
+    fill(box(Rect { x: first.x, y: first.y, w: first.w * 2.0, h: first.h }, 9.0), ink(if look.dark { look.track } else { 0xededed }))
+    fill(box(side_box(g, m.side.at), 9.0), ink(look.title))
+    for i in 0..2 {
+        let b = side_box(g, i.to_f64())
+        say_middle(if i == 0 { "Left" } else { "Right" }, b.x + b.w / 2.0, b.y + b.h / 2.0, Type { size: 13.5, weight: MEDIUM, color: if badge_side() == i { look.page } else { look.title } })
+    }
+}
+
+priv fn draw_support(g: Grid, look: Look) needs { Mac, std.Unsafe } {
+    card(Rect { x: g.left, y: LAST_ROW, w: g.wide, h: LAST_TALL }, 14.0, look)
+    heading(g.left, LAST_ROW + 24.0, "info.circle", "About & Support", "Learn more about Limitly", look)
+    let names = ["Open Source", "Documentation", "Follow Us"]
+    let notes = ["Star us on GitHub", "Read the docs", "On X (Twitter)"]
+    for i in 0..names.len() {
+        let b = link_spot(g, i)
+        let mid = b.y + b.h / 2.0
+        if i == 2 { glyph("x", b.x + 13.0, mid - 2.0, 15.0, look.title) } else { symbol(if i == 0 { "star" } else { "book" }, b.x + 13.0, mid - 2.0, 16.0, MEDIUM, look.title) }
+        pair(b.x + 35.0, mid - 0.5, names[i], notes[i], look)
+        if i < 2 { rule(LINK_AT[i + 1] + g.left - 8.0, b.y + 7.0, 1.0, 27.0, look) }
+    }
+    let x = g.left + 456.0
+    let mid = LAST_ROW + LAST_TALL / 2.0
+    fill(box(Rect { x, y: LAST_ROW + 17.0, w: g.wide - 468.0, h: 84.0 }, 14.0), ink(if look.dark { 0x222222 } else { 0xf2f2f2 }))
+    let words = Type { size: 11.0, weight: SEMIBOLD, color: look.title }
+    say("Built with", x + 14.0, mid - 9.0, words)
+    let after = x + 14.0 + text_width("Built with", words)
+    symbol("heart.fill", after + 9.0, mid - 8.5, 9.5, REGULAR, HEART)
+    say("for the developer community", after + 18.0, mid - 9.0, words)
+    say("A minimal, open-source AI usage tracker.", x + 14.0, mid + 9.0, Type { size: 10.5, weight: REGULAR, color: look.soft })
+    let b = code_box(g)
+    fill(box(b, 14.0), ink(look.title))
+    glyph("github", b.x + 14.5, b.y + 14.0, 10.5, look.page)
+    say("View on GitHub", b.x + 23.0, b.y + 14.0, Type { size: 10.5, weight: MEDIUM, color: look.page })
+    symbol("arrow.right", b.x + b.w - 11.0, b.y + 14.0, 7.5, SEMIBOLD, look.page)
+}
+
+pub fn draw_settings(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    draw_title(g, "Settings", "Customize your AI usage tracker experience", look)
+    enter(m, 0, 0.0, 16.0)
+    draw_tools(s, m, g, look)
+    leave()
+    enter(m, 1, 0.0, 16.0)
+    draw_prefer(m, g, look)
+    leave()
+    enter(m, 2, 0.0, 16.0)
+    draw_faces(g, look)
+    leave()
+    enter(m, 3, 0.0, 16.0)
+    draw_badges(m, g, look)
+    leave()
+    enter(m, 4, 0.0, 16.0)
+    draw_support(g, look)
+    leave()
+}

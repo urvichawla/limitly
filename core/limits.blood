@@ -1,0 +1,167 @@
+namespace core
+
+pub const MAX_WINDOWS: u64 = 3
+pub const LOW: u64 = 20
+pub const NEARLY_OUT: u64 = 5
+const MIN_PACE: i64 = 300
+const SAME_WINDOW: i64 = 600
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Claude, Codex, OpenCode }
+
+pub const TOOLS: [Tool; 3] = [.Claude, .Codex, .OpenCode]
+
+pub fn Tool.name(t: Tool) -> str {
+    match t {
+        .Claude => "Claude"
+        .Codex => "Codex"
+        .OpenCode => "OpenCode Go"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Span { FiveHour, Weekly, Monthly, Other }
+
+pub fn Span.from_minutes(minutes: i64) -> Span {
+    if minutes == 300 { return .FiveHour }
+    if minutes == 10_080 { return .Weekly }
+    if minutes >= 40_000 && minutes <= 45_000 { return .Monthly }
+    .Other
+}
+
+pub fn Span.name(s: Span) -> str {
+    match s {
+        .FiveHour => "5h session"
+        .Weekly => "Weekly"
+        .Monthly => "Monthly"
+        .Other => "Limit"
+    }
+}
+
+pub fn Span.seconds(s: Span) -> i64 {
+    match s {
+        .FiveHour => 18_000
+        .Weekly => 604_800
+        .Monthly => 2_592_000
+        .Other => 0
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Window { span: Span, used: f64, resets_at: i64 }
+
+pub fn Window.left(w: Window, now: i64) -> u64 {
+    if w.has_reset(now) { return 100 }
+    let left = 100.0 - w.used
+    if left <= 0.0 { return 0 }
+    if left >= 100.0 { return 100 }
+    if left < 1.0 { return 1 }
+    left.to_u64()
+}
+
+pub fn Window.used_percent(w: Window, now: i64) -> u64 { 100 - w.left(now) }
+
+pub fn Window.seconds_of_use(w: Window, now: i64) -> i64 {
+    let until_reset = w.resets_at - now
+    if until_reset <= 0 { return w.span.seconds() }
+    let left = 100.0 - w.used
+    if left <= 0.0 { return 0 }
+    let elapsed = w.span.seconds() - until_reset
+    if elapsed < MIN_PACE || w.used < 1.0 { return until_reset }
+    std.num.min(until_reset, (left * elapsed.to_f64() / w.used).to_i64())
+}
+
+pub fn Window.has_reset(w: Window, now: i64) -> bool { w.resets_at > 0 && w.resets_at <= now }
+
+@derive(Copy, Eq, Show)
+pub enum Status { Waiting, Ready, NotConnected, NotInstalled, NoPlan, SignedOut, Unreachable }
+
+@derive(Copy, Eq, Show)
+pub enum Plan { Unknown, Free, Plus, Pro, Team, Business }
+
+pub const BLANK: Window = Window { span: .Other, used: 0.0, resets_at: 0 }
+
+@derive(Copy, Eq, Show)
+pub struct Reading {
+    status: Status = .Waiting
+    at: i64 = 0
+    count: u64 = 0
+    plan: Plan = .Unknown
+    windows: [Window; 3] = [BLANK, BLANK, BLANK]
+}
+
+pub fn Reading.of(status: Status, at: i64) -> Reading { Reading { status, at } }
+
+pub fn Reading.push(mut r: Reading, w: Window) {
+    if r.count == MAX_WINDOWS { return }
+    r.windows[r.count] = w
+    r.count += 1
+}
+
+pub fn Reading.tightest(r: Reading, now: i64) -> Option<u64> {
+    if r.count == 0 { return .None }
+    let lowest: u64 = 100
+    for i in 0..r.count { lowest = std.num.min(lowest, r.windows[i].left(now)) }
+    .Some(lowest)
+}
+
+pub fn Reading.after(fresh: Reading, last: Reading) -> Reading {
+    if fresh.status is .Unreachable && last.count > 0 { return Reading { status: .Unreachable, ..last } }
+    fresh
+}
+
+priv fn passed(before: u64, after: u64, mark: u64) -> bool { before > mark && after <= mark }
+
+pub fn Reading.new_low(fresh: Reading, last: Reading, now: i64) -> Option<Window> {
+    let lowest: Option<Window> = .None
+    for i in 0..fresh.count {
+        let w = fresh.windows[i]
+        let after = w.left(now)
+        for j in 0..last.count {
+            if last.windows[j].span != w.span { continue }
+            let before = last.windows[j].left(now)
+            if !passed(before, after, LOW) && !passed(before, after, NEARLY_OUT) && !passed(before, after, 0) { continue }
+            if lowest is .Some(other) && other.left(now) <= after { continue }
+            lowest = .Some(w)
+        }
+    }
+    lowest
+}
+
+pub fn Reading.fullest(r: Reading, now: i64) -> Option<Window> {
+    if r.count == 0 { return .None }
+    let top = r.windows[0]
+    for i in 1..r.count {
+        if r.windows[i].left(now) < top.left(now) { top = r.windows[i] }
+    }
+    .Some(top)
+}
+
+pub fn Reading.went_up(fresh: Reading, last: Reading) -> bool {
+    for i in 0..fresh.count {
+        let w = fresh.windows[i]
+        for j in 0..last.count {
+            let old = last.windows[j]
+            if old.span != w.span { continue }
+            let moved = w.resets_at - old.resets_at > SAME_WINDOW
+            if w.used > old.used || moved && w.used > 0.0 { return true }
+        }
+    }
+    false
+}
+
+pub fn Reading.used_within(r: Reading, seconds: i64, now: i64) -> bool {
+    for i in 0..r.count {
+        let w = r.windows[i]
+        let length = w.span.seconds()
+        if length > 0 && length <= seconds && w.used > 0.0 && !w.has_reset(now) { return true }
+    }
+    false
+}
+
+pub fn Reading.session(r: Reading) -> Option<Window> {
+    for i in 0..r.count {
+        if r.windows[i].span is .FiveHour { return .Some(r.windows[i]) }
+    }
+    .None
+}

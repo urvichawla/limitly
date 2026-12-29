@@ -1,0 +1,9 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [Dep { name: "core" }]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "CoreGraphics", "Security"] }
+    }
+}

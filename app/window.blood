@@ -1,0 +1,227 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Kind { Popover, Dashboard, Widget, Notice }
+
+@derive(Copy)
+pub struct Owner { me: Obj, kind: Kind, hover: i64 = 0, glow: i64 = 0, fade: f64 = 0.0 }
+
+const WATCH: u64 = 1 + 2 + 128 + 512
+
+const BORDERLESS_SHY: u64 = 128
+const TITLED: u64 = 1 + 2 + 4 + 8 + 32_768
+const BUFFERED: u64 = 2
+const EVERY_SPACE: u64 = 1 + 256
+const FOLLOW_ME: u64 = 2 + 256
+const FLOATING: i64 = 3
+const ABOVE_MENUS: i64 = 25
+const UNIFIED: i64 = 3
+const TITLE_HIDDEN: i64 = 1
+const NO_MOTION: i64 = 2
+const EIGHT_BIT: i32 = 520
+
+const DASH_PLACE: str = "LimitlyWindow"
+pub const DASH: Size = Size { w: 1080.0, h: 724.0 }
+
+pub fn owner_of(view: Obj) -> Owner needs { Mac, std.Unsafe } { std.ffi.MutPtr.from_raw<Owner>(Mac.room(view)).read() }
+
+pub fn build_window_classes() needs { Mac } {
+    let view = Mac.new_class(Mac.view_class(), c"LimitlyView", 0)
+    add_method(view, c"drawRect:", Mac.at_draw().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    add_method(view, c"mouseMoved:", Mac.at_hover().raw(), c"v@:@")
+    add_method(view, c"mouseExited:", Mac.at_away().raw(), c"v@:@")
+    add_method(view, c"isFlipped", Mac.at_yes().raw(), c"B@:")
+    Mac.finish_class(view)
+    let button = Mac.new_class(Mac.button_class(), c"LimitlyButton", 0)
+    add_method(button, c"acceptsFirstMouse:", Mac.at_yes().raw(), c"B@:@")
+    Mac.finish_class(button)
+    let panel = Mac.new_class(Mac.panel_class(), c"LimitlyPanel", 0)
+    add_method(panel, c"canBecomeKeyWindow", Mac.at_yes().raw(), c"B@:")
+    add_method(panel, c"cancelOperation:", Mac.at_escape().raw(), c"v@:@")
+    Mac.finish_class(panel)
+}
+
+priv fn new_view(me: Obj, kind: Kind, size: Size) -> Obj needs { Mac, std.Unsafe } {
+    let view = Mac.create(Mac.class(c"LimitlyView"), std.mem.size_of<Owner>())
+    std.ffi.MutPtr.from_raw<Owner>(Mac.room(view)).write(Owner { me, kind })
+    let ready = Mac.autorelease(Mac.init_view(view, Rect { x: 0.0, y: 0.0, w: size.w, h: size.h }))
+    Mac.track_mouse(ready, Mac.autorelease(Mac.init_tracker(Mac.alloc(Mac.tracker_class()), Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, WATCH, ready, .None)))
+    Mac.set_role(ready, text("AXGroup"))
+    ready
+}
+
+pub fn new_panel(me: Obj, kind: Kind) -> Obj needs { Mac, std.Unsafe } {
+    let size = Size { w: 100.0, h: 100.0 }
+    let cls = if kind is .Popover { Mac.class(c"LimitlyPanel") } else { Mac.panel_class() }
+    let w = Mac.init_window(Mac.alloc(cls), Rect { x: 0.0, y: 0.0, w: size.w, h: size.h }, BORDERLESS_SHY, BUFFERED, true)
+    Mac.set_content(w, new_view(me, kind, size))
+    Mac.set_background(w, Mac.clear_color(Mac.color_class()))
+    Mac.set_opaque(w, false)
+    Mac.set_depth(w, EIGHT_BIT)
+    Mac.set_shadow(w, true)
+    Mac.set_hides(w, false)
+    Mac.set_motion(w, NO_MOTION)
+    Mac.set_released(w, false)
+    Mac.set_behavior(w, EVERY_SPACE)
+    Mac.set_level(w, if kind is .Widget { FLOATING } else { ABOVE_MENUS })
+    if !(kind is .Popover) { Mac.set_shy(w, true) }
+    if kind is .Widget { Mac.set_movable(w, true) }
+    if kind is .Popover { Mac.set_delegate(w, me) }
+    w
+}
+
+pub fn new_dashboard(me: Obj) -> Obj needs { Mac, std.Unsafe } {
+    let w = Mac.init_window(Mac.alloc(Mac.window_class()), Rect { x: 0.0, y: 0.0, w: DASH.w, h: DASH.h }, TITLED, BUFFERED, true)
+    Mac.set_released(w, false)
+    Mac.set_window_title(w, text("Limitly"))
+    Mac.set_depth(w, EIGHT_BIT)
+    Mac.set_title_hidden(w, TITLE_HIDDEN)
+    Mac.set_clear_titlebar(w, true)
+    Mac.set_toolbar(w, Mac.autorelease(Mac.new(Mac.toolbar_class())))
+    Mac.set_toolbar_style(w, UNIFIED)
+    Mac.set_behavior(w, FOLLOW_ME)
+    Mac.set_content(w, new_view(me, .Dashboard, DASH))
+    Mac.set_least(w, Size { w: DASH.w * 0.9, h: DASH.h * 0.9 })
+    if !Mac.restore_place(w, text(DASH_PLACE)) { Mac.center(w) }
+    let _ = Mac.remember_place(w, text(DASH_PLACE))
+    let center = Mac.main_center(Mac.center_class())
+    for name in ["NSWindowDidResizeNotification", "NSWindowDidMoveNotification", "NSWindowDidBecomeKeyNotification", "NSWindowDidResignKeyNotification"] {
+        Mac.listen(center, me, Mac.sel(c"resized:"), text(name), .Some(w))
+    }
+    Mac.listen(center, me, Mac.sel(c"closed:"), text("NSWindowWillCloseNotification"), .Some(w))
+    w
+}
+
+@c_fn("limitly_closed")
+pub fn on_closed(me: Obj, _cmd: Obj, _note: Obj) {
+    provide { std.Unsafe, Mac } {
+        let s = state(me)
+        let .Some(w) = s.dashboard else { return }
+        s.dashboard = .None
+        save(me, s)
+        Mac.unlisten(Mac.main_center(Mac.center_class()), me, .None, .Some(w))
+        show_widget(me)
+        Mac.set_content(w, Mac.autorelease(Mac.new(Mac.view_class())))
+        Mac.after(w, Mac.sel(c"release"), .None, 0.6)
+        Mac.after(me, Mac.sel(c"tidy:"), .None, 1.2)
+    }
+}
+
+pub fn fit(window: Obj, origin: Point, design: Size, scale: f64) needs { Mac } {
+    let size = Size { w: design.w * scale, h: design.h * scale }
+    let view = Mac.content(window)
+    Mac.place(window, Rect { x: origin.x, y: origin.y, w: size.w, h: size.h }, false)
+    Mac.set_frame(view, Rect { x: 0.0, y: 0.0, w: size.w, h: size.h })
+    Mac.set_bounds(view, design)
+    Mac.redraw(view, true)
+    Mac.renew_shadow(window)
+}
+
+pub fn start_buttons(view: Obj) needs { Mac } {
+    let all = Mac.children(view)
+    for i in 0..Mac.count(all) { Mac.hide(Mac.item_at(all, i), true) }
+}
+
+pub fn hot(view: Obj, me: Obj, action: i64, r: Rect, spoken: str) needs { Mac } {
+    let b = match Mac.child(view, action) {
+        .Some(old) => old
+        .None => {
+            let made = Mac.autorelease(Mac.init_view(Mac.alloc(Mac.class(c"LimitlyButton")), r))
+            Mac.set_bordered(made, false)
+            Mac.set_transparent(made, true)
+            Mac.set_target(made, me)
+            Mac.set_action(made, Mac.sel(c"act:"))
+            Mac.set_tag(made, action)
+            Mac.add_view(view, made)
+            made
+        }
+    }
+    Mac.set_frame(b, r)
+    Mac.set_spoken(b, text(spoken))
+    Mac.hide(b, false)
+}
+
+@c_fn("limitly_yes")
+pub fn on_yes(_o: Obj, _cmd: Obj) -> bool { true }
+
+@c_fn("limitly_draw")
+pub fn on_draw(view: Obj, _cmd: Obj, _dirty: Rect) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        let o = owner_of(view)
+        match o.kind {
+            .Popover => draw_popover(o.me, look_of(view))
+            .Dashboard => draw_dashboard(o.me, view, look_of(view))
+            .Widget => draw_widget(o.me, look_of(view))
+            .Notice => draw_notice(o.me, look_of(view))
+        }
+        draw_hover(view, o)
+    }
+}
+
+priv fn hover_round(kind: Kind, tag: i64) -> f64 {
+    if tag == PICK_RANGE { return 20.0 }
+    if tag == OPEN_SETTINGS || tag == HOME || tag == CLOSE_NOTICE || tag == REFRESH { return 18.0 }
+    if tag >= CONNECT && tag < DETAIL { return 15.0 }
+    if tag == VISIT_REPO { return 14.0 }
+    if tag == PICK_EVERY { return if kind is .Dashboard { 15.0 } else { 8.0 } }
+    if tag >= SET_SIDE { return 9.0 }
+    if tag >= SET_THEME { return 12.0 }
+    if tag >= DETAIL { return 14.0 }
+    11.0
+}
+
+priv fn hover_box(button: Obj, tag: i64) -> Rect needs { Mac } {
+    let r = Mac.frame(button)
+    if tag >= SWITCH && tag < CONNECT { Rect { x: r.x + 4.0, y: r.y + 3.0, w: r.w - 8.0, h: r.h - 6.0 } } else { r }
+}
+
+priv fn draw_hover(view: Obj, o: Owner) needs { Mac } {
+    if o.glow == 0 || o.fade <= 0.0 || o.kind is .Notice && o.glow != CLOSE_NOTICE { return }
+    let .Some(b) = Mac.child(view, o.glow) else { return }
+    if Mac.is_hidden(b) { return }
+    let look = look_of(view)
+    fill(box(hover_box(b, o.glow), hover_round(o.kind, o.glow)), ink_with(look.title, o.fade * if look.dark { 0.07 } else { 0.05 }))
+}
+
+pub fn fade_hover(view: Obj, dt: f64, calm: bool) -> bool needs { Mac, std.Unsafe } {
+    let o = owner_of(view)
+    let goal = if o.hover != 0 { 1.0 } else { 0.0 }
+    if o.fade == goal { return false }
+    let part = if calm { 1.0 } else { dt * 8.0 }
+    o.fade = if goal > o.fade { std.num.min(goal, o.fade + part) } else { std.num.max(goal, o.fade - part) }
+    std.ffi.MutPtr.from_raw<Owner>(Mac.room(view)).write(o)
+    Mac.redraw(view, true)
+    true
+}
+
+priv fn set_hover(view: Obj, tag: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let o = owner_of(view)
+    if o.hover == tag { return }
+    o.hover = tag
+    if tag != 0 {
+        o.glow = tag
+        o.fade = 0.0
+    }
+    std.ffi.MutPtr.from_raw<Owner>(Mac.room(view)).write(o)
+    wake(o.me)
+}
+
+@c_fn("limitly_hover")
+pub fn on_hover(view: Obj, _cmd: Obj, event: Obj) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        let at = Mac.into_view(view, Mac.mouse_at(event), .None)
+        let found: i64 = 0
+        let all = Mac.children(view)
+        for i in 0..Mac.count(all) {
+            let b = Mac.item_at(all, i)
+            let r = Mac.frame(b)
+            if !Mac.is_hidden(b) && at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h { found = Mac.tag(b) }
+        }
+        set_hover(view, found)
+    }
+}
+
+@c_fn("limitly_away")
+pub fn on_away(view: Obj, _cmd: Obj, _event: Obj) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } { set_hover(view, 0) }
+}

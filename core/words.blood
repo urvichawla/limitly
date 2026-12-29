@@ -1,0 +1,164 @@
+namespace core
+
+const MINUTE: i64 = 60
+const HOUR: i64 = 3_600
+const DAY: i64 = 86_400
+const DAYS: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+pub fn time_left(seconds: i64) -> str {
+    if seconds < MINUTE { return "under 1m" }
+    if seconds < HOUR { return "${seconds / MINUTE}m" }
+    if seconds < DAY {
+        let minutes = seconds % HOUR / MINUTE
+        return if minutes == 0 { "${seconds / HOUR}h" } else { "${seconds / HOUR}h ${minutes}m" }
+    }
+    let hours = seconds % DAY / HOUR
+    if hours == 0 { "${seconds / DAY}d" } else { "${seconds / DAY}d ${hours}h" }
+}
+
+pub fn time_ago(seconds: i64) -> str {
+    if seconds < MINUTE { return "just now" }
+    if seconds < HOUR { return "${seconds / MINUTE}m ago" }
+    if seconds < DAY { return "${seconds / HOUR}h ago" }
+    "${seconds / DAY}d ago"
+}
+
+priv fn weekday(at: i64, zone: i64) -> str { DAYS[(((at + zone) / DAY + 4) % 7).to_u64()].clone() }
+
+pub fn day_name(at: i64, zone: i64) -> str {
+    let z = (at + zone) / DAY + 719_468
+    let of_era = z % 146_097
+    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365
+    let of_year = of_era - (365 * year + year / 4 - year / 100)
+    let m = (5 * of_year + 2) / 153
+    let day = of_year - (153 * m + 2) / 5 + 1
+    let month = if m < 10 { m + 2 } else { m - 10 }
+    "${weekday(at, zone)}, ${MONTHS[month.to_u64()]} $day"
+}
+
+pub fn clock(at: i64, zone: i64) -> str {
+    let minutes = (at + zone) % DAY / MINUTE
+    let hour = minutes / 60
+    let minute = minutes % 60
+    let pad = if minute < 10 { "0" } else { "" }
+    let shown = if hour % 12 == 0 { 12 } else { hour % 12 }
+    "$shown:$pad$minute ${if hour < 12 { "AM" } else { "PM" }}"
+}
+
+pub fn reset_day(at: i64, now: i64, zone: i64) -> str {
+    if (at + zone) / DAY == (now + zone) / DAY { return clock(at, zone) }
+    day_name(at, zone)
+}
+
+pub fn reset_words(w: Window, now: i64, zone: i64) -> (str, str) {
+    if w.resets_at <= 0 { return ("No reset", "time yet") }
+    if w.has_reset(now) { return ("Reset", time_ago(now - w.resets_at)) }
+    let left = w.resets_at - now
+    if left < DAY { return ("Resets in", time_left(left)) }
+    if left < 7 * DAY { return ("Resets on", "${weekday(w.resets_at, zone)} ${clock(w.resets_at, zone)}") }
+    ("Resets on", day_name(w.resets_at, zone))
+}
+
+pub fn window_line(w: Window, now: i64, zone: i64) -> str {
+    let name = w.span.name()
+    if w.resets_at <= 0 { return name }
+    if w.has_reset(now) { return "$name • reset" }
+    let left = w.resets_at - now
+    if left < DAY { return "$name • ${time_left(left)} left" }
+    if left < 7 * DAY { return "$name • resets ${weekday(w.resets_at, zone)}" }
+    "$name • resets ${day_name(w.resets_at, zone)}"
+}
+
+pub fn reset_line(w: Window, now: i64, zone: i64) -> str {
+    if w.resets_at <= 0 { return w.span.name() }
+    let (_, when) = reset_words(w, now, zone)
+    if w.has_reset(now) { return "Reset $when" }
+    if w.resets_at - now < DAY { "$when left" } else { "Resets $when" }
+}
+
+pub fn Window.warning(w: Window, now: i64) -> str {
+    let used = w.used_percent(now)
+    if used >= 100 { return "Limit reached" }
+    if used >= 80 { "Almost out" } else { "" }
+}
+
+pub fn about_left(seconds: i64) -> str {
+    if seconds < MINUTE { return "0m" }
+    if seconds < HOUR { return "~${seconds / MINUTE}m" }
+    if seconds < 2 * DAY { return "~${(seconds + HOUR / 2) / HOUR}h" }
+    "~${(seconds + DAY / 2) / DAY}d"
+}
+
+pub fn alert_words(w: Window, now: i64, zone: i64) -> (str, str) {
+    let (reset, at) = reset_words(w, now, zone)
+    if w.left(now) == 0 { return ("You’ve hit your limit.", "$reset $at.") }
+    let use_left = w.seconds_of_use(now)
+    let place = if w.span is .FiveHour { "in this session" } else { "at this pace" }
+    let second = if use_left < w.resets_at - now {
+        let amount = if use_left < HOUR { "~${std.num.max(1, use_left / MINUTE)} min" } else { about_left(use_left) }
+        "$amount left $place."
+    } else { "$reset $at." }
+    ("You’re almost at your limit!", second)
+}
+
+pub fn title(t: Tool, r: Reading) -> str {
+    match r.plan {
+        .Unknown => t.name()
+        .Free => "${t.name()} Free"
+        .Plus => "${t.name()} Plus"
+        .Pro => "${t.name()} Pro"
+        .Team => "${t.name()} Team"
+        .Business => "${t.name()} Business"
+    }
+}
+
+pub fn status_note(t: Tool, s: Status) -> str {
+    match s {
+        .Waiting => match t {
+            .Claude => "Send a message in Claude Code"
+            .Codex => "Checking…"
+            .OpenCode => "Checking…"
+        }
+        .Ready => ""
+        .NotConnected => match t {
+            .Claude => "Not connected yet"
+            .Codex => "Not connected yet"
+            .OpenCode => "Needs your API key"
+        }
+        .NotInstalled => "Not on this Mac"
+        .NoPlan => "API key, no plan limits"
+        .SignedOut => match t {
+            .Claude => "Sign in to Claude Code"
+            .Codex => "Sign in to Codex"
+            .OpenCode => "Key didn’t work"
+        }
+        .Unreachable => "Couldn’t get new numbers"
+    }
+}
+
+pub fn update_note(t: Tool) -> str {
+    match t {
+        .Claude => "  ·  Updates when you use Claude Code in the terminal"
+        .Codex => ""
+        .OpenCode => ""
+    }
+}
+
+pub fn setup_note(t: Tool, s: Status) -> str {
+    match s {
+        .NotConnected => match t {
+            .Claude => "See your 5h session and weekly limits"
+            .Codex => "Not connected yet"
+            .OpenCode => "Add your API key to see your limits"
+        }
+        .NotInstalled => "Install ${t.name()} to see its limits"
+        .Waiting => match t {
+            .Claude => "Send a message in Claude Code in the terminal to see your limits"
+            .Codex => "Checking…"
+            .OpenCode => "Checking…"
+        }
+        .NoPlan => "Signed in with an API key, so there are no plan limits"
+        _ => status_note(t, s)
+    }
+}

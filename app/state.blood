@@ -1,0 +1,173 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Page { Overview, Limits, Settings, About, Detail(u64) }
+
+@derive(Copy)
+pub struct State {
+    button: Obj
+    popover: Obj
+    widget: Obj
+    notice: Obj
+    dashboard: Option<Obj> = .None
+    readings: [core.Reading; 3]
+    busy: [bool; 3] = [false, false, false]
+    page: Page = .Overview
+    quick: bool = false
+    arrow: f64 = 88.0
+    noticed: u64 = 0
+    noticed_window: core.Window = core.BLANK
+    notice_ends: i64 = 0
+    closed_at: i64 = 0
+    refreshed_at: i64 = 0
+}
+
+priv fn cell(me: Obj) -> std.ffi.MutPtr<State> needs { Mac, std.Unsafe } { std.ffi.MutPtr.from_raw<State>(Mac.room(me)) }
+
+pub fn state(me: Obj) -> State needs { Mac, std.Unsafe } { cell(me).read() }
+
+pub fn save(me: Obj, s: State) needs { Mac, std.Unsafe } { cell(me).write(s) }
+
+@derive(Copy, Eq)
+pub enum Setting { Unset, On, Off }
+
+priv fn defaults() -> Obj needs { Mac } { Mac.defaults(Mac.defaults_class()) }
+
+pub fn number(key: str) -> i64 needs { Mac } { Mac.get_int(defaults(), text(key)) }
+
+pub fn set_number(key: str, n: i64) needs { Mac } { Mac.set_int(defaults(), n, text(key)) }
+
+pub fn setting(key: str) -> Setting needs { Mac } {
+    match number(key) {
+        1 => .On
+        2 => .Off
+        _ => .Unset
+    }
+}
+
+pub fn set_setting(key: str, on: bool) needs { Mac } { set_number(key, if on { 1 } else { 2 }) }
+
+pub const SHOW_PERCENT: str = "showPercent"
+pub const LIMIT_ALERTS: str = "limitAlerts"
+pub const SHOW_WIDGET: str = "showWidget"
+pub const RANGE: str = "range"
+pub const EVERY: str = "refreshMinutes"
+pub const THEME: str = "appearance"
+pub const THEMES: [str; 3] = ["System", "Light", "Dark"]
+
+pub const BADGE_KIND: str = "menuBarStyle"
+pub const BADGE_SIDE: str = "menuBarSide"
+pub const BADGES: [str; 3] = ["Compact", "Detailed", "Minimal"]
+
+pub fn badge_kind() -> u64 needs { Mac } { std.num.clamp(number(BADGE_KIND), 0, 2).to_u64() }
+
+pub fn badge_side() -> u64 needs { Mac } { std.num.clamp(number(BADGE_SIDE), 0, 1).to_u64() }
+
+pub fn theme() -> u64 needs { Mac } { std.num.clamp(number(THEME), 0, 2).to_u64() }
+
+pub fn use_theme() needs { Mac } {
+    let look: Option<Obj> = match theme() {
+        1 => Mac.appearance_named(Mac.appearance_class(), text("NSAppearanceNameAqua"))
+        2 => Mac.appearance_named(Mac.appearance_class(), text("NSAppearanceNameDarkAqua"))
+        _ => .None
+    }
+    Mac.set_appearance(shared_app(), look)
+}
+
+pub fn tool_key(t: core.Tool) -> str {
+    match t {
+        .Claude => "claude"
+        .Codex => "codex"
+        .OpenCode => "opencode"
+    }
+}
+
+pub fn is_on(t: core.Tool) -> bool needs { Mac } { setting(tool_key(t)) != .Off }
+
+@derive(Copy)
+pub struct Shown { count: u64 = 0, at: [u64; 3] = [0, 0, 0] }
+
+pub fn shown_tools() -> Shown needs { Mac } {
+    let out = Shown {}
+    for i in 0..core.TOOLS.len() {
+        if !is_on(core.TOOLS[i]) { continue }
+        out.at[out.count] = i
+        out.count += 1
+    }
+    out
+}
+
+pub fn active_key(t: core.Tool) -> str { "${tool_key(t)}ActiveAt" }
+
+pub fn offer(t: core.Tool, s: core.Status) -> str {
+    match s {
+        .NotConnected => "Connect"
+        .NotInstalled => "Install"
+        .SignedOut => if t is .OpenCode { "Fix key" } else { "" }
+        _ => ""
+    }
+}
+
+pub fn has_offer(t: core.Tool, s: core.Status) -> bool { !offer(t, s).is_empty() }
+
+@derive(Copy)
+pub struct Top { index: u64, window: core.Window }
+
+pub fn top_limit(s: State, now: i64) -> Option<Top> needs { Mac } {
+    let top: Option<Top> = .None
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let .Some(w) = s.readings[index].fullest(now) else { continue }
+        if top is .Some(other) && other.window.left(now) <= w.left(now) { continue }
+        top = .Some(Top { index, window: w })
+    }
+    top
+}
+
+pub fn next_reset(s: State, now: i64) -> Option<i64> needs { Mac } {
+    let next: Option<i64> = .None
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let r = s.readings[tools.at[i]]
+        for j in 0..r.count {
+            let at = r.windows[j].resets_at
+            if at <= now { continue }
+            if next is .Some(other) && other <= at { continue }
+            next = .Some(at)
+        }
+    }
+    next
+}
+
+@derive(Copy, Eq)
+pub enum Health { Live, Old(i64), Trouble(u64), Empty }
+
+const FRESH: i64 = 900
+pub const WAITS: [i64; 4] = [1, 5, 15, 30]
+
+pub fn wait_minutes() -> i64 needs { Mac } {
+    let n = number(EVERY)
+    if n <= 0 { WAITS[1] } else { n }
+}
+
+pub fn last_update(s: State) -> i64 needs { Mac } {
+    let newest: i64 = 0
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let r = s.readings[tools.at[i]]
+        if r.count > 0 { newest = std.num.max(newest, r.at) }
+    }
+    newest
+}
+
+pub fn health(s: State, now: i64) -> Health needs { Mac } {
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        if s.readings[tools.at[i]].status is .Unreachable | .SignedOut { return .Trouble(tools.at[i]) }
+    }
+    let newest = last_update(s)
+    if newest == 0 { return .Empty }
+    if now - newest > FRESH { return .Old(newest) }
+    .Live
+}

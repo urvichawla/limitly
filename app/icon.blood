@@ -1,0 +1,79 @@
+namespace app
+
+const HEIGHT: f64 = 22.0
+const DENSITY: f64 = 2.0
+const PLAIN: f64 = 26.0
+const BASE: u32 = 1
+const BLACK: u32 = 0x000000
+
+const PUNCH: u64 = 8
+const BAR_WIDE: f64 = 4.0
+const BAR_TALL: f64 = 14.0
+
+@derive(Copy)
+struct Badge { used: Option<u64>, open: bool, kind: u64, right: bool, tools: u64 = 0, levels: [f64; 3] = [0.0, 0.0, 0.0] }
+
+priv fn label(used: u64) -> Type { Type { size: 13.0, weight: if used >= 80 { BOLD } else { MEDIUM }, color: BLACK } }
+
+priv fn draw_bars(b: Badge, x: f64) needs { Mac } {
+    let start = x - (b.tools.to_f64() * 6.0 - 2.0) / 2.0
+    let low = (HEIGHT + BAR_TALL) / 2.0
+    for i in 0..b.tools {
+        let left = start + 6.0 * i.to_f64()
+        fill(box(Rect { x: left, y: low - BAR_TALL, w: BAR_WIDE, h: BAR_TALL }, 1.5), ink_with(BLACK, 0.3))
+        let tall = std.num.max(2.0, BAR_TALL * std.num.clamp(b.levels[i], 0.0, 100.0) / 100.0)
+        fill(box(Rect { x: left, y: low - tall, w: BAR_WIDE, h: tall }, 1.5), ink(BLACK))
+    }
+}
+
+priv fn draw_badge(b: Badge, w: f64) needs { Mac, std.Unsafe } {
+    if b.open { fill(box(Rect { x: 0.0, y: 0.0, w, h: HEIGHT }, 6.0), ink_with(BLACK, 0.16)) }
+    let x = if b.right { w - PLAIN / 2.0 } else { PLAIN / 2.0 }
+    let y = HEIGHT / 2.0
+    match b.kind {
+        0 => {
+            dot(x, y, 8.0, BLACK)
+            let c = Mac.context(Mac.context_class())
+            Mac.set_mixing(c, PUNCH)
+            star(x, y, 9.0, BLACK)
+            Mac.set_mixing(c, OVER)
+        }
+        1 => draw_bars(b, x)
+        _ => dot(x, y, 4.5, BLACK)
+    }
+    if b.used is .Some(used) { say("$used%", if b.right { 6.0 } else { PLAIN - 1.0 }, y, label(used)) }
+}
+
+priv fn badge_image(b: Badge) -> Obj needs { Mac, std.Unsafe } {
+    let w = if b.used is .Some(used) { PLAIN + text_width("$used%", label(used)).ceil() + 5.0 } else { PLAIN }
+    let wide = (w * DENSITY).to_u64()
+    let colors = Mac.color_space()
+    let c = Mac.canvas(0, wide, (HEIGHT * DENSITY).to_u64(), 8, wide * 4, colors, BASE)
+    Mac.cf_release(colors)
+    Mac.stretch(c, DENSITY, DENSITY)
+    Mac.shift(c, 0.0, HEIGHT)
+    Mac.stretch(c, 1.0, -1.0)
+    let before = Mac.context_now(Mac.context_class())
+    Mac.use_context(Mac.context_class(), .Some(Mac.wrap_context(Mac.context_class(), c, true)))
+    draw_badge(b, w)
+    Mac.use_context(Mac.context_class(), before)
+    let picture = Mac.picture(c)
+    let image = Mac.autorelease(Mac.init_image(Mac.alloc(Mac.image_class()), picture, Size { w, h: HEIGHT }))
+    Mac.cf_release(picture)
+    Mac.cf_release(c)
+    Mac.set_template(image, true)
+    image
+}
+
+pub fn show_icon(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    let at = now()
+    let used: Option<u64> = if top_limit(s, at) is .Some(top) { .Some(top.window.used_percent(at)) } else { .None }
+    let shown = if setting(SHOW_PERCENT) != .Off { used } else { Option<u64>.None }
+    let b = Badge { used: shown, open: Mac.is_visible(s.popover), kind: badge_kind(), right: badge_side() == 1 }
+    let tools = shown_tools()
+    b.tools = tools.count
+    for i in 0..tools.count { b.levels[i] = if s.readings[tools.at[i]].fullest(at) is .Some(w) { w.used_percent(at).to_f64() } else { 0.0 } }
+    Mac.set_image(s.button, badge_image(b))
+    Mac.set_spoken(s.button, text(if used is .Some(n) { "Limitly, $n% used" } else { "Limitly" }))
+}

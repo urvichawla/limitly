@@ -1,0 +1,91 @@
+namespace app
+
+const UTILITY: i64 = 17
+const EARLY: i64 = 15
+
+@derive(Copy)
+struct Job { owner: Obj, index: u64, reading: core.Reading }
+
+priv fn job(at: u64) -> std.ffi.MutPtr<Job> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Job>(at) }
+
+priv fn read_tool(t: core.Tool) -> core.Reading needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let h = home()
+    match t {
+        .Claude => core.read_claude(h)
+        .Codex => match core.find_program(h, "codex") {
+            .Some(path) => core.fetch_codex(h, path, now())
+            .None => core.Reading.of(.NotInstalled, now())
+        }
+        .OpenCode => match read_key() {
+            .Some(key) => core.fetch_opencode(h, key, now())
+            .None => core.Reading.of(.NotConnected, now())
+        }
+    }
+}
+
+priv fn fetch(me: Obj, i: u64) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    if s.busy[i] || !is_on(core.TOOLS[i]) { return }
+    s.busy[i] = true
+    save(me, s)
+    let at = Mac.calloc(1, std.mem.size_of<Job>())
+    job(at).write(Job { owner: me, index: i, reading: core.Reading.of(.Waiting, 0) })
+    Mac.later(Mac.background(UTILITY, 0), at, Mac.at_fetch())
+}
+
+pub fn refresh(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    for i in 0..core.TOOLS.len() { fetch(me, i) }
+    let s = state(me)
+    s.refreshed_at = now()
+    save(me, s)
+}
+
+@c_fn("limitly_fetch")
+pub fn on_fetch(at: u64) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let pool = Mac.pool_push()
+        let j = job(at).read()
+        j.reading = read_tool(core.TOOLS[j.index])
+        job(at).write(j)
+        Mac.later(main_queue(), at, Mac.at_fetched())
+        Mac.pool_pop(pool)
+    }
+}
+
+@c_fn("limitly_fetched")
+pub fn on_fetched(at: u64) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        let j = job(at).read()
+        Mac.free(at)
+        let s = state(j.owner)
+        s.busy[j.index] = false
+        let last = s.readings[j.index]
+        let fresh = j.reading.after(last)
+        s.readings[j.index] = fresh
+        save(j.owner, s)
+        if fresh.went_up(last) { set_number(active_key(core.TOOLS[j.index]), now()) }
+        alert_if_low(j.owner, j.index, fresh, last)
+        update_ui(j.owner)
+    }
+}
+
+const NUDGE: u64 = 15
+
+@c_fn("limitly_tidy")
+pub fn on_tidy(me: Obj, _cmd: Obj, _none: Option<Obj>) {
+    provide { std.Unsafe, Mac } {
+        let s = state(me)
+        if Mac.is_visible(s.popover) || s.dashboard is .Some(_) { return }
+        Mac.post(shared_app(), Mac.event(Mac.event_class(), NUDGE, Point { x: 0.0, y: 0.0 }, 0, 0.0, 0, .None, 0, 0, 0), false)
+        let _ = Mac.give_back(0, 0)
+    }
+}
+
+@c_fn("limitly_minute")
+pub fn on_minute(me: Obj, _cmd: Obj, _timer: Obj) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        if now() - state(me).refreshed_at >= wait_minutes() * 60 - EARLY { refresh(me) } else { fetch(me, 0) }
+        update_ui(me)
+        Mac.after(me, Mac.sel(c"tidy:"), .None, 1.0)
+    }
+}

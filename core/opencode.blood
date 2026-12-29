@@ -1,0 +1,69 @@
+namespace core
+
+const USAGE_URL: str = "https://opencode.ai/inference/go/v1/usage"
+const STATUS_TAIL: u64 = 4
+
+pub fn is_key(key: str) -> bool {
+    if key.len() < 8 || key.len() > 512 { return false }
+    for c in key.chars() {
+        let ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn meter(usage: std.json.Cursor, key: str, span: Span) -> Option<Window> fails { std.json.Bad } {
+    let .Some(m) = usage.opt_field(key)? else { return .None }
+    let resets_at = match m.opt_str("resetsAt")? {
+        .Some(t) => parse_time(t) ?? 0
+        .None => 0
+    }
+    .Some(Window { span, used: m.f64_or("percent", 0.0)?, resets_at })
+}
+
+pub fn decode_opencode(body: str, status: u64, now: i64) -> Reading fails { std.json.Bad } {
+    if status == 401 || status == 403 { return Reading.of(.SignedOut, now) }
+    if status != 200 { return Reading.of(.Unreachable, now) }
+    let usage = std.json.Cursor.new(body).field("usage")?
+    let r = Reading.of(.Ready, now)
+    if meter(usage, "rolling", .FiveHour)? is .Some(w) { r.push(w) }
+    if meter(usage, "weekly", .Weekly)? is .Some(w) { r.push(w) }
+    if meter(usage, "monthly", .Monthly)? is .Some(w) { r.push(w) }
+    if r.count == 0 { Reading.of(.NoPlan, now) } else { r }
+}
+
+pub fn parse_time(t: str) -> i64 fails { std.Malformed, std.Overflow } {
+    if t.len() < 20 || !t.ends_with("Z") { fail std.Malformed { at: 0 } }
+    let year = std.num.parse_i64(t[0..4])?
+    let month = std.num.parse_i64(t[5..7])?
+    let day = std.num.parse_i64(t[8..10])?
+    let clock = std.num.parse_i64(t[11..13])? * 3_600 + std.num.parse_i64(t[14..16])? * 60 + std.num.parse_i64(t[17..19])?
+    let y = if month <= 2 { year - 1 } else { year }
+    let m = if month <= 2 { month + 9 } else { month - 3 }
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day - 1 - 719_468
+    days * 86_400 + clock
+}
+
+pub fn fetch_opencode(home: str, key: str, now: i64) -> Reading needs { std.sys.Process } {
+    if !is_key(key) { return Reading.of(.SignedOut, now) }
+    let command = std.sys.command("/usr/bin/curl")
+    for a in ["-q", "--silent", "--proto", "=https", "--max-time", "15", "--max-filesize", "65536", "--write-out", "\n%{http_code}", "--config", "-"] {
+        std.sys.arg(mut command, a)
+    }
+    command.env = .Some(child_env(home, command.program))
+    std.sys.timeout(mut command, 20 * SECOND)
+    let options = std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }
+    try {
+        let child = std.sys.spawn_io(command, options)?
+        let sent = try child.write_all("url = \"$USAGE_URL\"\nheader = \"Authorization: Bearer $key\"\n")
+        child.close_stdin()
+        let out = std.sys.IoChild.close(move child)?.stdout
+        if sent is .Err(_) { return Reading.of(.Unreachable, now) }
+        if out.len() < STATUS_TAIL { return Reading.of(.Unreachable, now) }
+        let split = out.len() - STATUS_TAIL
+        let status = std.num.parse_u64(out[split + 1..out.len()]) ?? 0
+        decode_opencode(out[0..split].clone(), status, now)?
+    } catch {
+        std.sys.IoError { .. } | std.json.Bad { .. } => Reading.of(.Unreachable, now)
+    }
+}

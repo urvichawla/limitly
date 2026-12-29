@@ -1,0 +1,25 @@
+namespace core
+
+pub const SECOND: u64 = 1_000_000_000
+
+pub fn child_env(home: str, program: str) -> Vec<str> {
+    let dir = std.path.parent(program) ?? "/usr/bin"
+    ["HOME=$home", "PATH=$dir:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "LANG=en_US.UTF-8"]
+}
+
+pub fn find_program(home: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let dirs = [
+        "$home/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "$home/.bun/bin", "$home/.npm-global/bin",
+        "$home/.volta/bin", "$home/Library/pnpm", "/Applications/Codex.app/Contents/Resources",
+    ]
+    for dir in dirs {
+        let path = "$dir/$name"
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+    }
+    let versions = "$home/.nvm/versions/node"
+    for v in std.sys.Fs.list(versions) ?? [] {
+        let path = "$versions/${v.name}/bin/$name"
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+    }
+    .None
+}

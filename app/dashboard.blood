@@ -1,0 +1,338 @@
+namespace app
+
+const SIDE: f64 = 180.0
+const LEFT: f64 = 207.0
+const EDGE: f64 = 22.0
+const WIDEST: f64 = 846.0
+const STATS: f64 = 134.0
+const ROWS: f64 = 241.0
+const GAP_ROWS: f64 = 10.0
+const NAV_TOP: f64 = 157.0
+const NAV_STEP: f64 = 50.0
+const LOCKED: f64 = 572.0
+pub const LIVE: u32 = 0x2fbf4a
+const NOTHING: str = "None yet"
+pub const RANGES: [i64; 3] = [24, 168, 720]
+
+pub fn range_hours() -> i64 needs { Mac } {
+    let n = number(RANGE)
+    if n == 0 { RANGES[0] } else { n }
+}
+
+pub fn range_name(hours: i64) -> str {
+    match hours {
+        168 => "Last 7 days"
+        720 => "Last 30 days"
+        _ => "Last 24h"
+    }
+}
+
+@derive(Copy)
+pub struct Grid { w: f64, h: f64, left: f64, wide: f64, row: f64 }
+
+pub fn grid_of(view: Obj) -> Grid needs { Mac } {
+    let b = Mac.bounds(view)
+    let spare = std.num.max(0.0, b.h - LOCKED)
+    let room = b.w - LEFT - EDGE
+    let wide = std.num.min(room, WIDEST)
+    Grid {
+        w: b.w, h: b.h, left: LEFT + (room - wide) / 2.0, wide
+        row: 84.0 + std.num.min(spare / 4.0, 24.0)
+    }
+}
+
+priv fn stretch(view: Obj) needs { Mac } {
+    let f = Mac.frame(view)
+    let room = std.num.min(f.w / DASH.w, f.h / DASH.h)
+    let zoom = if room > 1.0 { Mac.root(room * Mac.root(room)) } else { room }
+    Mac.set_bounds(view, Size { w: f.w / zoom, h: f.h / zoom })
+}
+
+pub fn range_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 170.0, y: 52.0, w: 170.0, h: 40.0 } }
+priv fn row_box(g: Grid, top: f64, i: u64) -> Rect { Rect { x: g.left, y: top + (g.row + GAP_ROWS) * i.to_f64(), w: g.wide, h: g.row } }
+priv fn offer_box(b: Rect) -> Rect { Rect { x: b.x + b.w - 108.0, y: b.y + b.h / 2.0 - 15.0, w: 88.0, h: 30.0 } }
+priv fn refresh_box(g: Grid) -> Rect { Rect { x: 128.0, y: g.h - 108.0, w: 36.0, h: 36.0 } }
+priv fn nav_box(spot: f64) -> Rect { Rect { x: 17.0, y: NAV_TOP + NAV_STEP * spot, w: SIDE - 34.0, h: 43.0 } }
+
+pub fn nav_spot(page: Page) -> f64 {
+    match page {
+        .Overview | .Detail(_) => 0.0
+        .Limits => 1.0
+        .Settings => 2.0
+        .About => 3.0
+    }
+}
+
+@c_fn("limitly_resized")
+pub fn on_resized(me: Obj, _cmd: Obj, _note: Obj) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        lay_out_dashboard(me)
+        show_widget(me)
+    }
+}
+
+pub fn lay_out_dashboard(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    let .Some(window) = s.dashboard else { return }
+    let view = Mac.content(window)
+    stretch(view)
+    let g = grid_of(view)
+    let at = now()
+    let tools = shown_tools()
+    start_buttons(view)
+    hot(view, me, GO_OVERVIEW, nav_box(0.0), "Overview")
+    hot(view, me, GO_LIMITS, nav_box(1.0), "Dashboard")
+    hot(view, me, GO_SETTINGS, nav_box(2.0), "Settings")
+    hot(view, me, GO_ABOUT, nav_box(3.0), "About")
+    hot(view, me, REFRESH, refresh_box(g), "Refresh now")
+    match s.page {
+        .Overview => {
+            hot(view, me, PICK_RANGE, range_box(g), range_name(range_hours()))
+            for i in 0..tools.count {
+                let index = tools.at[i]
+                let t = core.TOOLS[index]
+                let r = s.readings[index]
+                let b = row_box(g, ROWS, i)
+                if has_offer(t, r.status) {
+                    hot(view, me, CONNECT + index.to_i64(), offer_box(b), "${offer(t, r.status)} ${t.name()}")
+                } else {
+                    hot(view, me, DETAIL + index.to_i64(), b, row_spoken(t, r, at))
+                }
+            }
+        }
+        .Settings => lay_out_settings(view, me, g)
+        .Limits => {
+            for i in 0..tools.count {
+                let index = tools.at[i]
+                let t = core.TOOLS[index]
+                let r = s.readings[index]
+                if r.count == 0 && has_offer(t, r.status) { hot(view, me, CONNECT + index.to_i64(), offer_box(limit_card(g, i, tools.count)), "${offer(t, r.status)} ${t.name()}") }
+            }
+        }
+        .About => lay_out_about(view, me, g)
+        .Detail(index) => {
+            hot(view, me, GO_BACK, Rect { x: g.left - 8.0, y: 52.0, w: 230.0, h: 38.0 }, "Back")
+            let t = core.TOOLS[index]
+            let r = s.readings[index]
+            if r.count == 0 && has_offer(t, r.status) {
+                hot(view, me, CONNECT + index.to_i64(), offer_box(row_box(g, STATS, 0)), "${offer(t, r.status)} ${t.name()}")
+            }
+        }
+    }
+    Mac.redraw(view, true)
+}
+
+priv fn draw_side(s: State, m: Motion, g: Grid, look: Look, at: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    fill(box(Rect { x: 0.0, y: 0.0, w: SIDE, h: g.h }, 0.0), ink(look.side))
+    rule(SIDE, 0.0, 1.0, g.h, look)
+    live_mark(m, 46.0, 88.0, 19.0, look)
+    say("Limitly", 73.0, 88.5, Type { size: 21.5, weight: SEMIBOLD, color: look.title })
+    fill(box(nav_box(m.nav.at), 11.0), ink(look.title))
+    let names = ["Overview", "Dashboard", "Settings", "About"]
+    let icons = ["square.grid.2x2", "chart.bar", "gearshape", "info.circle"]
+    for i in 0..names.len() {
+        let y = nav_box(i.to_f64()).y + 21.5
+        let on = i.to_f64() == nav_spot(s.page)
+        let color = if on { look.page } else { look.soft }
+        symbol(icons[i], 41.5, y, 17.5, MEDIUM, color)
+        say(names[i], 69.0, y, Type { size: 15.0, weight: if on { MEDIUM } else { REGULAR }, color })
+    }
+    let state = health(s, at)
+    let words = match state {
+        .Live => "Live"
+        .Old(_) => "Not live"
+        .Trouble(_) => "Needs a look"
+        .Empty => "No data yet"
+    }
+    let top = g.h - 132.0
+    fill(box(Rect { x: 17.0, y: top, w: SIDE - 34.0, h: 80.0 }, 12.0), ink(if look.dark { 0x181818 } else { 0xefefef }))
+    dot(32.5, top + 23.0, 4.5, if state is .Live { LIVE } else { look.soft })
+    say(words, 45.0, top + 23.0, Type { size: 13.0, weight: MEDIUM, color: look.title })
+    let small = Type { size: 12.0, weight: REGULAR, color: look.soft }
+    let last = last_update(s)
+    say(if last > 0 { "Last updated:" } else { "Nothing to" }, 28.5, top + 43.0, small)
+    say(if last > 0 { core.time_ago(at - last) } else { "show so far" }, 28.5, top + 58.0, small)
+    let r = refresh_box(g)
+    symbol("arrow.clockwise", r.x + 18.0, r.y + 18.0, 16.0, MEDIUM, look.title)
+}
+
+pub fn draw_title(g: Grid, title: str, line: str, look: Look) needs { Mac, std.Unsafe } {
+    say(title, g.left, 69.0, Type { size: TITLE, weight: BOLD, color: look.title })
+    say(line, g.left + 1.0, 101.0, Type { size: LEAD, weight: REGULAR, color: look.soft })
+}
+
+priv fn active_count(s: State, at: i64) -> u64 needs { Mac } {
+    let seconds = range_hours() * 3_600
+    let count: u64 = 0
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        if s.readings[index].count == 0 { continue }
+        let last = number(active_key(core.TOOLS[index]))
+        let seen = core.TOOLS[index] is .Claude && s.readings[index].at > at - seconds
+        if seen || last > at - seconds || s.readings[index].used_within(seconds, at) { count += 1 }
+    }
+    count
+}
+
+priv fn total_left(s: State, at: i64) -> str needs { Mac } {
+    let seconds: i64 = 0
+    let any = false
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let .Some(w) = s.readings[tools.at[i]].session() else { continue }
+        seconds += w.seconds_of_use(at)
+        any = true
+    }
+    if any { core.about_left(seconds) } else { NOTHING }
+}
+
+priv fn draw_stat(g: Grid, i: u64, value: str, name: str, icon: str, look: Look) needs { Mac, std.Unsafe } {
+    let w = (g.wide - 32.0) / 3.0
+    let x = g.left + (w + 16.0) * i.to_f64()
+    card(Rect { x, y: STATS, w, h: 86.0 }, 14.0, look)
+    symbol(icon, x + 44.0, STATS + 43.0, 28.0, MEDIUM, look.title)
+    say(value, x + 86.0, STATS + 32.0, Type { size: VALUE, weight: SEMIBOLD, color: look.title })
+    say(name, x + 86.0, STATS + 59.0, Type { size: BODY, weight: REGULAR, color: look.soft })
+}
+
+priv fn draw_names(b: Rect, t: core.Tool, title: str, note: str, loud: bool, look: Look) needs { Mac, std.Unsafe } {
+    let mid = b.y + b.h / 2.0
+    card(b, 14.0, look)
+    logo(t, b.x + 40.0, mid, 42.0, look)
+    say(title, b.x + 84.0, mid - 12.0, Type { size: HEAD, weight: SEMIBOLD, color: look.title })
+    say(note, b.x + 84.0, mid + 13.0, Type { size: BODY, weight: if loud { SEMIBOLD } else { REGULAR }, color: if loud { look.title } else { look.soft } })
+}
+
+priv fn draw_limit(b: Rect, used: f64, t: core.Tool, title: str, note: str, w: core.Window, arrow: bool, look: Look, at: i64) needs { Mac, std.Unsafe } {
+    draw_names(b, t, title, note, !w.warning(at).is_empty(), look)
+    let mid = b.y + b.h / 2.0
+    let right = b.x + b.w
+    let start = b.x + 290.0
+    bar(start, mid, right - 270.0 - start, used, look)
+    let percent = whole(std.num.min(used, w.used_percent(at).to_f64()))
+    say_right("$percent%", right - 208.0, mid, Type { size: HEAD, weight: SEMIBOLD, color: look.title })
+    rule(right - 191.0, mid - 25.0, 1.0, 50.0, look)
+    symbol("clock", right - 154.0, mid, 19.0, REGULAR, look.soft)
+    let (first, second) = core.reset_words(w, at, zone())
+    say(first, right - 128.0, mid - 11.0, Type { size: NOTE, weight: REGULAR, color: look.soft })
+    say(second, right - 128.0, mid + 11.0, Type { size: NOTE, weight: REGULAR, color: look.title })
+    if arrow { symbol("chevron.right", right - 18.0, mid, 12.0, SEMIBOLD, look.soft) }
+}
+
+priv fn draw_overview(s: State, m: Motion, g: Grid, look: Look, at: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    draw_title(g, "Your AI Usage", "Track limits across all your AI tools", look)
+    let d = range_box(g)
+    let line = d.y + d.h / 2.0
+    card(d, 20.0, look)
+    symbol("calendar", d.x + 28.0, line, 18.0, MEDIUM, look.title)
+    say(range_name(range_hours()), d.x + 50.0, line, Type { size: 14.5, weight: REGULAR, color: look.title })
+    symbol("chevron.down", d.x + d.w - 26.0, line + 0.5, 12.0, SEMIBOLD, look.title)
+    enter(m, 0, 0.0, 16.0)
+    draw_stat(g, 0, "${active_count(s, at)}", "Active Tools", "square.grid.2x2", look)
+    leave()
+    enter(m, 1, 0.0, 16.0)
+    draw_stat(g, 1, total_left(s, at), "Total Left", "clock", look)
+    leave()
+    enter(m, 2, 0.0, 16.0)
+    let day = if next_reset(s, at) is .Some(when) { core.reset_day(when, at, zone()) } else { NOTHING }
+    draw_stat(g, 2, day, "Next Reset", "calendar", look)
+    leave()
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let t = core.TOOLS[index]
+        let r = s.readings[index]
+        let b = row_box(g, ROWS, i)
+        let mid = b.y + b.h / 2.0
+        enter(m, i + 3, 0.0, 18.0)
+        defer leave()
+        if r.fullest(at) is .Some(w) {
+            draw_limit(b, m.bars[index].at, t, core.title(t, r), row_note(t, r, at, false), w, true, look, at)
+            continue
+        }
+        draw_names(b, t, core.title(t, r), core.setup_note(t, r.status), false, look)
+        if has_offer(t, r.status) { offer_button(offer(t, r.status), offer_box(b).x, mid, look) } else { symbol("chevron.right", b.x + b.w - 18.0, mid, 12.0, SEMIBOLD, look.soft) }
+    }
+    if tools.count == 0 { say("Turn on a tool in Settings", g.left, ROWS + 30.0, Type { size: LEAD, weight: REGULAR, color: look.soft }) }
+}
+
+priv fn limit_card(g: Grid, i: u64, count: u64) -> Rect {
+    let tall = std.num.min(190.0, (g.h - STATS - 24.0 - 12.0 * (count - 1).to_f64()) / count.to_f64())
+    Rect { x: g.left, y: STATS + (tall + 12.0) * i.to_f64(), w: g.wide, h: tall }
+}
+
+priv fn draw_limits(s: State, m: Motion, g: Grid, look: Look, at: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    draw_title(g, "Dashboard", "Every limit, side by side", look)
+    let tools = shown_tools()
+    if tools.count == 0 { say("Turn on a tool in Settings", g.left, STATS + 20.0, Type { size: LEAD, weight: REGULAR, color: look.soft }) }
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let t = core.TOOLS[index]
+        let r = s.readings[index]
+        let b = limit_card(g, i, tools.count)
+        enter(m, i, 0.0, 16.0)
+        defer leave()
+        if r.count == 0 {
+            draw_names(b, t, core.title(t, r), core.setup_note(t, r.status), false, look)
+            if has_offer(t, r.status) { offer_button(offer(t, r.status), offer_box(b).x, b.y + b.h / 2.0, look) }
+            continue
+        }
+        card(b, 14.0, look)
+        logo(t, b.x + 34.0, b.y + 30.0, 28.0, look)
+        say(core.title(t, r), b.x + 62.0, b.y + 30.0, Type { size: 17.0, weight: SEMIBOLD, color: look.title })
+        say_right("Updated ${core.time_ago(at - r.at)}", b.x + b.w - 20.0, b.y + 30.0, Type { size: 13.0, weight: REGULAR, color: look.soft })
+        rule(b.x + 18.0, b.y + 58.0, b.w - 36.0, 1.0, look)
+        let step = (b.h - 66.0) / r.count.to_f64()
+        for n in 0..r.count {
+            let w = r.windows[n]
+            let y = b.y + 62.0 + step * (n.to_f64() + 0.5)
+            let used = w.used_percent(at)
+            let (first, second) = core.reset_words(w, at, zone())
+            say(w.span.name(), b.x + 20.0, y, Type { size: 14.0, weight: MEDIUM, color: look.title })
+            bar(b.x + 130.0, y, b.w - 450.0, used.to_f64() * m.intro.at, look)
+            say_right("$used%", b.x + b.w - 262.0, y, Type { size: 15.5, weight: SEMIBOLD, color: look.title })
+            let alarm = w.warning(at)
+            say(alarm, b.x + b.w - 246.0, y, Type { size: 12.5, weight: SEMIBOLD, color: look.title })
+            say_right("$first $second", b.x + b.w - 20.0, y, Type { size: 13.0, weight: REGULAR, color: look.soft })
+        }
+    }
+}
+
+priv fn draw_detail(s: State, m: Motion, g: Grid, index: u64, look: Look, at: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let t = core.TOOLS[index]
+    let r = s.readings[index]
+    let note = if r.status is .Ready { "Updated ${core.time_ago(at - r.at)}${core.update_note(t)}" } else { core.status_note(t, r.status) }
+    symbol("chevron.left", g.left + 7.0, 70.0, 17.0, SEMIBOLD, look.soft)
+    say(core.title(t, r), g.left + 26.0, 69.0, Type { size: TITLE, weight: BOLD, color: look.title })
+    say(note, g.left + 1.0, 101.0, Type { size: LEAD, weight: REGULAR, color: look.soft })
+    if r.count == 0 {
+        let b = row_box(g, STATS, 0)
+        draw_names(b, t, core.title(t, r), core.setup_note(t, r.status), false, look)
+        if has_offer(t, r.status) { offer_button(offer(t, r.status), offer_box(b).x, b.y + b.h / 2.0, look) }
+    }
+    for i in 0..r.count {
+        let w = r.windows[i]
+        enter(m, i, 26.0, 0.0)
+        defer leave()
+        let alarm = w.warning(at)
+        let left = "${w.left(at)}% left"
+        draw_limit(row_box(g, STATS, i), w.used_percent(at).to_f64() * m.intro.at, t, w.span.name(), if alarm.is_empty() { left } else { "$alarm • $left" }, w, false, look, at)
+    }
+}
+
+pub fn draw_dashboard(me: Obj, view: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    let m = motion(me)
+    let at = now()
+    let g = grid_of(view)
+    fill(box(Rect { x: 0.0, y: 0.0, w: g.w, h: g.h }, 0.0), ink(look.page))
+    draw_side(s, m, g, look, at)
+    match s.page {
+        .Overview => draw_overview(s, m, g, look, at)
+        .Settings => draw_settings(s, m, g, look)
+        .Limits => draw_limits(s, m, g, look, at)
+        .About => draw_about(s, m, g, look)
+        .Detail(index) => draw_detail(s, m, g, index, look, at)
+    }
+}

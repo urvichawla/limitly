@@ -1,0 +1,184 @@
+namespace app
+
+pub const REGULAR: f64 = 0.0
+pub const MEDIUM: f64 = 0.23
+pub const SEMIBOLD: f64 = 0.3
+pub const BOLD: f64 = 0.4
+pub const TITLE: f64 = 31.0
+pub const VALUE: f64 = 22.0
+pub const HEAD: f64 = 19.0
+pub const LEAD: f64 = 17.0
+pub const BODY: f64 = 15.0
+pub const NOTE: f64 = 14.0
+const ORANGE: u32 = 0xe8773f
+const LEAF: u32 = 0x3fc45a
+const WHITE: u32 = 0xffffff
+pub const OVER: u64 = 2
+const ATOP: u64 = 5
+const ROUND: u64 = 1
+const BAR: f64 = 11.0
+
+@derive(Copy)
+pub struct Look { dark: bool, page: u32, title: u32, soft: u32, track: u32, line: u32, card: u32, side: u32 }
+
+pub const NIGHT: Look = Look { dark: true, page: 0x0c0c0c, title: 0xfafafa, soft: 0xa3a3a3, track: 0x363636, line: 0x2b2b2b, card: 0x151515, side: 0x080808 }
+pub const DAY: Look = Look { dark: false, page: 0xffffff, title: 0x0b0b0b, soft: 0x666666, track: 0xe1e1e1, line: 0xe3e3e3, card: 0xffffff, side: 0xf6f6f6 }
+
+pub fn look_of(view: Obj) -> Look needs { Mac } {
+    if string(Mac.appearance_name(Mac.appearance(view))).contains("Dark") { NIGHT } else { DAY }
+}
+
+pub fn ink_with(hex: u32, alpha: f64) -> Obj needs { Mac } {
+    let r = (hex >> 16) & 255
+    let g = (hex >> 8) & 255
+    let b = hex & 255
+    Mac.color(Mac.color_class(), r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0, alpha)
+}
+
+pub fn ink(hex: u32) -> Obj needs { Mac } { ink_with(hex, 1.0) }
+
+priv fn style(size: f64, weight: f64, color: u32) -> Obj needs { Mac, std.Unsafe } {
+    let d = Mac.dictionary(Mac.dictionary_class())
+    Mac.put(d, Mac.digit_font(Mac.font_class(), size, weight), Mac.font_key().read())
+    Mac.put(d, ink(color), Mac.color_key().read())
+    d
+}
+
+@derive(Copy)
+pub struct Type { size: f64, weight: f64, color: u32 }
+
+priv fn put_text(s: str, x: f64, y: f64, t: Type, shift: f64) needs { Mac, std.Unsafe } {
+    let look = style(t.size, t.weight, t.color)
+    let words = text(s)
+    let size = Mac.text_size(words, look)
+    Mac.draw_text(words, Point { x: x - size.w * shift, y: y - size.h / 2.0 }, look)
+}
+
+pub fn say(s: str, x: f64, y: f64, t: Type) needs { Mac, std.Unsafe } { put_text(s, x, y, t, 0.0) }
+
+pub fn say_right(s: str, x: f64, y: f64, t: Type) needs { Mac, std.Unsafe } { put_text(s, x, y, t, 1.0) }
+
+pub fn say_middle(s: str, x: f64, y: f64, t: Type) needs { Mac, std.Unsafe } { put_text(s, x, y, t, 0.5) }
+
+pub fn text_width(s: str, t: Type) -> f64 needs { Mac, std.Unsafe } { Mac.text_size(text(s), style(t.size, t.weight, t.color)).w }
+
+pub fn box(r: Rect, round: f64) -> Obj needs { Mac } { Mac.pill(Mac.path_class(), r, round, round) }
+
+pub fn fill(path: Obj, color: Obj) needs { Mac } {
+    Mac.use_color(color)
+    Mac.fill(path)
+}
+
+pub fn stroke(path: Obj, color: Obj, width: f64) needs { Mac } {
+    Mac.use_color(color)
+    Mac.line_width(path, width)
+    Mac.stroke(path)
+}
+
+pub fn card(r: Rect, round: f64, look: Look) needs { Mac } {
+    let path = box(Rect { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1.0, h: r.h - 1.0 }, round)
+    fill(path, ink(look.card))
+    stroke(path, ink(look.line), 1.0)
+}
+
+pub fn rule(x: f64, y: f64, w: f64, h: f64, look: Look) needs { Mac } { fill(box(Rect { x, y, w, h }, 0.0), ink(look.line)) }
+
+priv fn around(x: f64, y: f64, r: f64) -> Obj needs { Mac } { box(Rect { x: x - r, y: y - r, w: r * 2.0, h: r * 2.0 }, r) }
+
+pub fn dot(x: f64, y: f64, radius: f64, color: u32) needs { Mac } { fill(around(x, y, radius), ink(color)) }
+
+pub fn bar(x: f64, y: f64, w: f64, shown: f64, look: Look) needs { Mac } {
+    let used = std.num.clamp(shown, 0.0, 100.0)
+    fill(box(Rect { x, y: y - BAR / 2.0, w, h: BAR }, BAR / 2.0), ink(look.track))
+    if used < 0.4 { return }
+    fill(box(Rect { x, y: y - BAR / 2.0, w: std.num.max(BAR, w * used / 100.0), h: BAR }, BAR / 2.0), ink(look.title))
+}
+
+pub fn whole(x: f64) -> u64 { std.num.clamp(x + 0.5, 0.0, 100.0).to_u64() }
+
+pub fn picture(name: str, r: Rect) needs { Mac } {
+    let .Some(image) = Mac.image_named(Mac.image_class(), text(name)) else { return }
+    Mac.draw_image(image, r, Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, OVER, 1.0, true, .None)
+}
+
+pub fn mark(x: f64, y: f64, r: f64, color: u32, turn: f64) needs { Mac } {
+    stroke(around(x, y, r * 0.91), ink(color), r * 0.18)
+    rays(x, y, r, color, turn)
+}
+
+pub fn star(x: f64, y: f64, r: f64, color: u32) needs { Mac } { rays(x, y, r, color, 0.0) }
+
+priv fn rays(x: f64, y: f64, r: f64, color: u32, turn: f64) needs { Mac } {
+    let p = Mac.new_path(Mac.path_class())
+    for i in 0..6 {
+        let rad = (60.0 * i.to_f64() - 90.0 + turn) * 0.01745329
+        let across = Mac.sine(rad + 1.5707963) * r
+        let down = Mac.sine(rad) * r
+        Mac.move_pen(p, Point { x: x + across * 0.2, y: y + down * 0.2 })
+        Mac.line(p, Point { x: x + across * 0.55, y: y + down * 0.55 })
+    }
+    Mac.line_cap(p, ROUND)
+    stroke(p, ink(color), r * 0.15)
+}
+
+pub fn knob(x: f64, y: f64, on: f64, look: Look) needs { Mac } {
+    let track = Rect { x, y: y - 12.0, w: 40.0, h: 24.0 }
+    fill(box(track, 12.0), ink(look.track))
+    fill(box(track, 12.0), ink_with(look.title, on))
+    let at = x + 12.0 + 16.0 * on
+    dot(at, y, 9.0, if look.dark { 0xb8b8b8 } else { WHITE })
+    fill(around(at, y, 9.0), ink_with(look.page, on))
+}
+
+priv fn tinted(image: Obj, r: Rect, color: Obj) needs { Mac } {
+    let c = Mac.raw_context(Mac.context(Mac.context_class()))
+    Mac.begin_layer(c, r, 0)
+    Mac.draw_image(image, r, Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, OVER, 1.0, true, .None)
+    Mac.use_color(color)
+    Mac.fill_over(r, ATOP)
+    Mac.end_layer(c)
+}
+
+pub fn symbol(name: str, x: f64, y: f64, size: f64, weight: f64, color: u32) needs { Mac } {
+    let .Some(plain) = Mac.symbol(Mac.image_class(), text(name), .None) else { return }
+    let image = Mac.with_look(plain, Mac.symbol_look(Mac.symbol_class(), size, weight)) ?? plain
+    let s = Mac.image_size(image)
+    tinted(image, Rect { x: x - s.w / 2.0, y: y - s.h / 2.0, w: s.w, h: s.h }, ink(color))
+}
+
+pub fn glyph(name: str, x: f64, y: f64, size: f64, color: u32) needs { Mac } {
+    let .Some(image) = Mac.image_named(Mac.image_class(), text(name)) else { return }
+    tinted(image, Rect { x: x - size / 2.0, y: y - size / 2.0, w: size, h: size }, ink(color))
+}
+
+pub fn logo(t: core.Tool, x: f64, y: f64, size: f64, look: Look) needs { Mac } {
+    if t is .OpenCode {
+        dot(x, y, size / 2.0, LEAF)
+        stroke(around(x, y, size * 0.19), ink(WHITE), size * 0.115)
+        return
+    }
+    glyph(tool_key(t), x, y, size, if t is .Claude { ORANGE } else { look.title })
+}
+
+pub fn ring(x: f64, y: f64, r: f64, shown: f64, look: Look) needs { Mac } {
+    let used = std.num.clamp(shown, 0.0, 100.0)
+    let width = 6.5
+    stroke(around(x, y, r), ink(look.track), width)
+    if used < 0.4 { return }
+    let p = Mac.new_path(Mac.path_class())
+    Mac.arc(p, Point { x, y }, r, -90.0, -90.0 + 3.6 * used)
+    Mac.line_cap(p, ROUND)
+    stroke(p, ink(look.title), width)
+}
+
+pub fn offer_button(label: str, x: f64, y: f64, look: Look) needs { Mac, std.Unsafe } {
+    fill(box(Rect { x, y: y - 15.0, w: 88.0, h: 30.0 }, 15.0), ink(look.title))
+    say_middle(label, x + 44.0, y, Type { size: NOTE, weight: SEMIBOLD, color: look.page })
+}
+
+pub fn choice(r: Rect, label: str, look: Look) needs { Mac, std.Unsafe } {
+    let mid = r.y + r.h / 2.0
+    card(r, 8.0, look)
+    say(label, r.x + 12.0, mid, Type { size: BODY, weight: REGULAR, color: look.title })
+    symbol("chevron.down", r.x + r.w - 16.0, mid + 0.5, 10.0, SEMIBOLD, look.title)
+}

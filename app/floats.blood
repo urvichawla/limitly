@@ -1,0 +1,130 @@
+namespace app
+
+const WIDGET_SCALE: f64 = 0.76
+const COLUMN: f64 = 124.0
+const LEAST: f64 = 186.0
+const WIDGET_HEIGHT: f64 = 252.0
+const NOTICE: Size = Size { w: 504.0, h: 128.0 }
+const NOTICE_SCALE: f64 = 0.8
+const NOTICE_SECONDS: i64 = 12
+const PLACE: str = "LimitlyWidget"
+const GAP: f64 = 20.0
+
+pub fn main_screen() -> Rect needs { Mac } { Mac.visible_frame(Mac.item_at(Mac.screens(Mac.screen_class()), 0)) }
+
+priv fn panel(size: Size, look: Look) needs { Mac } {
+    let path = box(Rect { x: 0.5, y: 0.5, w: size.w - 1.0, h: size.h - 1.0 }, 20.0)
+    fill(path, ink(look.page))
+    stroke(path, ink(look.line), 1.0)
+}
+
+priv fn widget_size(count: u64) -> Size { Size { w: std.num.max(LEAST, COLUMN * count.to_f64()), h: WIDGET_HEIGHT } }
+
+priv fn on_screen(spot: Point, size: Size, w: Obj) -> Point needs { Mac } {
+    let s = if Mac.screen(w) is .Some(screen) { Mac.visible_frame(screen) } else { main_screen() }
+    Point { x: std.num.clamp(spot.x, s.x, s.x + s.w - size.w), y: std.num.clamp(spot.y, s.y, s.y + s.h - size.h) }
+}
+
+priv fn in_the_way(s: State, r: Rect) -> bool needs { Mac } {
+    let .Some(w) = s.dashboard else { return false }
+    if !Mac.is_key(w) || s.page is .Settings { return false }
+    let d = Mac.frame(w)
+    r.x < d.x + d.w && d.x < r.x + r.w && r.y < d.y + d.h && d.y < r.y + r.h
+}
+
+pub fn show_widget(me: Obj) needs { Mac, std.Unsafe } {
+    let w = state(me).widget
+    let count = shown_tools().count
+    if setting(SHOW_WIDGET) != .On || count == 0 {
+        if Mac.is_visible(w) { Mac.close(w, .None) }
+        return
+    }
+    let size = widget_size(count)
+    let at = Mac.frame(w)
+    let spot = Point { x: at.x, y: at.y }
+    if !Mac.is_visible(w) && !Mac.restore_place(w, text(PLACE)) {
+        let s = main_screen()
+        spot = Point { x: s.x + s.w - size.w * WIDGET_SCALE - GAP, y: s.y + GAP }
+    } else {
+        let saved = Mac.frame(w)
+        spot = Point { x: saved.x, y: saved.y }
+    }
+    let real = Size { w: size.w * WIDGET_SCALE, h: size.h * WIDGET_SCALE }
+    let place = on_screen(spot, real, w)
+    fit(w, place, size, WIDGET_SCALE)
+    let view = Mac.content(w)
+    start_buttons(view)
+    hot(view, me, OPEN_DASHBOARD, Rect { x: 6.0, y: 210.0, w: size.w - 12.0, h: 36.0 }, "View Dashboard")
+    let _ = Mac.remember_place(w, text(PLACE))
+    Mac.set_spoken(Mac.content(w), text("AI limits"))
+    if in_the_way(state(me), Rect { x: place.x, y: place.y, w: real.w, h: real.h }) { Mac.close(w, .None) } else { Mac.show(w) }
+}
+
+pub fn draw_widget(me: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    let m = motion(me)
+    let tools = shown_tools()
+    let at = now()
+    let size = widget_size(tools.count)
+    panel(size, look)
+    mark(38.0, 36.0, 14.0, look.title, 0.0)
+    say("Limitly", 63.0, 36.0, Type { size: 20.0, weight: SEMIBOLD, color: look.title })
+    dot(size.w - 37.0, 36.0, 5.5, if health(s, at) is .Live { look.title } else { look.track })
+    let step = size.w / std.num.max(tools.count, 1).to_f64()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let x = step * (i.to_f64() + 0.5)
+        let limit = s.readings[index].fullest(at)
+        ring(x, 107.0, 32.5, m.rings[index].at, look)
+        logo(core.TOOLS[index], x, 107.0, 29.0, look)
+        say_middle(if limit is .Some(_) { "${whole(m.rings[index].at)}%" } else { "–" }, x, 163.0, Type { size: 19.0, weight: SEMIBOLD, color: look.title })
+        let when = if limit is .Some(w) { core.reset_words(w, at, zone()).1 } else { "No data yet" }
+        say_middle(when, x, 186.0, Type { size: BODY, weight: REGULAR, color: look.soft })
+    }
+    rule(0.0, 206.0, size.w, 1.0, look)
+    say_middle("View Dashboard  →", size.w / 2.0, 228.0, Type { size: 16.0, weight: REGULAR, color: look.title })
+}
+
+pub fn notice_spot() -> Point needs { Mac } {
+    let screen = main_screen()
+    Point { x: screen.x + screen.w - NOTICE.w * NOTICE_SCALE - GAP, y: screen.y + screen.h - NOTICE.h * NOTICE_SCALE - 12.0 }
+}
+
+pub fn show_notice(me: Obj, index: u64, w: core.Window) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    s.noticed = index
+    s.noticed_window = w
+    s.notice_ends = now() + NOTICE_SECONDS
+    save(me, s)
+    slide_notice(me, true)
+    fit(s.notice, notice_spot(), NOTICE, NOTICE_SCALE)
+    let view = Mac.content(s.notice)
+    start_buttons(view)
+    hot(view, me, DETAIL + index.to_i64(), Rect { x: 0.0, y: 0.0, w: 440.0, h: NOTICE.h }, "${core.TOOLS[index].name()} is almost at its limit")
+    hot(view, me, CLOSE_NOTICE, Rect { x: 455.0, y: 14.0, w: 36.0, h: 36.0 }, "Close")
+    if !Mac.is_visible(s.notice) { Mac.set_alpha(s.notice, 0.0) }
+    Mac.show(s.notice)
+    Mac.after(me, Mac.sel(c"expire:"), .None, NOTICE_SECONDS.to_f64() + 0.5)
+}
+
+pub fn draw_notice(me: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    let at = now()
+    let r = s.readings[s.noticed]
+    let w = s.noticed_window
+    panel(NOTICE, look)
+    mark(50.0, 57.0, 22.5, look.title, 0.0)
+    symbol("xmark", 473.0, 32.0, 16.0, MEDIUM, look.soft)
+    let (first, second) = core.alert_words(w, at, zone())
+    say("${core.title(core.TOOLS[s.noticed], r)} · ${w.used_percent(at)}%", 95.0, 36.0, Type { size: 20.0, weight: SEMIBOLD, color: look.title })
+    say(first, 95.0, 67.0, Type { size: 18.0, weight: REGULAR, color: look.title })
+    say(second, 95.0, 94.0, Type { size: 16.0, weight: REGULAR, color: look.soft })
+}
+
+@c_fn("limitly_expire")
+pub fn on_expire(me: Obj, _cmd: Obj, _none: Option<Obj>) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        let s = state(me)
+        if now() >= s.notice_ends { slide_notice(me, false) }
+    }
+}

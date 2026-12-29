@@ -1,0 +1,203 @@
+namespace core
+
+const NOW: i64 = 1_800_000_000
+
+test "time reads like a person wrote it" {
+    assert time_left(30) == "under 1m"
+    assert time_left(125) == "2m"
+    assert time_left(7_800) == "2h 10m"
+    assert time_left(7_200) == "2h"
+    assert time_left(273_600) == "3d 4h"
+    assert time_left(86_400) == "1d"
+    assert time_ago(5) == "just now"
+    assert time_ago(600) == "10m ago"
+    assert time_ago(7_300) == "2h ago"
+    assert time_ago(-20) == "just now"
+}
+
+test "what is left never lies at the edges" {
+    let w = Window { span: .FiveHour, used: 42.0, resets_at: NOW + 60 }
+    assert w.left(NOW) == 58
+    assert Window { used: 99.6, ..w }.left(NOW) == 1
+    assert Window { used: 100.0, ..w }.left(NOW) == 0
+    assert Window { used: 130.0, ..w }.left(NOW) == 0
+    assert Window { used: -5.0, ..w }.left(NOW) == 100
+    assert w.left(NOW + 60) == 100
+}
+
+test "a failed refresh keeps the last numbers" {
+    let good = Reading.of(.Ready, NOW)
+    good.push(Window { span: .Weekly, used: 20.0, resets_at: NOW + 900 })
+    let kept = Reading.of(.Unreachable, NOW + 300).after(good)
+    assert kept.status is .Unreachable
+    assert kept.at == NOW
+    assert kept.tightest(NOW) == Option.Some(80u64)
+    assert Reading.of(.SignedOut, NOW).after(good).count == 0
+}
+
+test "claude: status line in, file out, same numbers back"() {
+    let input = "{\"model\":{\"id\":\"x\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":42.5,\"resets_at\":1800003600},\"seven_day\":{\"used_percentage\":18,\"resets_at\":1800300000}}}"
+    let .Some(r) = from_status_line(input, NOW)? else { assert false; return }
+    assert r.count == 2
+    assert status_line(r, NOW) == "5h session 43% used  ·  Weekly 18% used"
+    assert decode_claude(encode_claude(r))? == r
+}
+
+test "claude: an API key has no plan limits, a new session says nothing"() {
+    assert from_status_line("{\"cost\":{\"total_api_duration_ms\":0}}", NOW)? is .None
+    let .Some(r) = from_status_line("{\"cost\":{\"total_api_duration_ms\":2300}}", NOW)? else { assert false; return }
+    assert r.status is .NoPlan
+    assert decode_claude(encode_claude(r))?.status is .NoPlan
+}
+
+test "claude: connecting changes one line and disconnecting takes it back"() {
+    let command = "/Applications/Limitly.app/Contents/Helpers/limitly-statusline"
+    for before in ["{\n  \"theme\": \"dark\",\n  \"n\": [1, 2]\n}\n", "{}\n", "{\"a\":1}"] {
+        let after = add_hook(before, command)?
+        assert std.json.Cursor.new(after).field("statusLine")?.str_or("command", "")? == "\"$command\""
+        assert remove_hook(after, command) == before
+    }
+    assert std.json.Cursor.new(add_hook("", command)?).field("statusLine")?.str_or("type", "")? == "command"
+}
+
+test "claude: somebody else's status line and broken settings are left alone" {
+    assert (try add_hook("{\"statusLine\":{\"type\":\"command\"}}", "x")) == Result.Err(SetupError.HasStatusLine)
+    assert (try add_hook("{oops", "x")) == Result.Err(SetupError.NotReadable)
+    assert (try add_hook("[1]", "x")) == Result.Err(SetupError.NotReadable)
+}
+
+test "claude: connect, read and disconnect on disk"() {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/.claude")?
+        std.sys.write_text("/h/.claude/settings.json", "{\"theme\":\"dark\"}")?
+        assert read_claude("/h").status is .NotConnected
+        connect_claude("/h", "/A/limitly-statusline")?
+        assert std.sys.Fs.read_text("/h/.claude/settings.json.before-limitly")? == "{\"theme\":\"dark\"}"
+        assert read_claude("/h").status is .Waiting
+        disconnect_claude("/h", "/A/limitly-statusline")?
+        assert std.sys.Fs.read_text("/h/.claude/settings.json")? == "{\"theme\":\"dark\"}"
+    }
+}
+
+test "codex: windows, sign-in and other errors"() {
+    let r = decode_codex("{\"id\":1,\"result\":{\"rateLimits\":{\"limitId\":\"codex\",\"primary\":{\"usedPercent\":61,\"windowDurationMins\":300,\"resetsAt\":1800003600},\"secondary\":{\"usedPercent\":12,\"windowDurationMins\":10080,\"resetsAt\":1800300000}}}}", NOW)?
+    assert r.count == 2
+    assert r.windows[0].span is .FiveHour
+    assert r.windows[1].span is .Weekly
+    assert r.tightest(NOW) == Option.Some(39u64)
+    assert decode_codex("{\"id\":1,\"error\":{\"code\":-32600,\"message\":\"codex account authentication required\"}}", NOW)?.status is .SignedOut
+    assert decode_codex("{\"id\":1,\"error\":{\"code\":-32603,\"message\":\"timeout\"}}", NOW)?.status is .Unreachable
+    assert decode_codex("{\"id\":1,\"result\":{\"rateLimits\":{\"primary\":null,\"secondary\":null}}}", NOW)?.status is .NoPlan
+}
+
+test "opencode: the documented answer"() {
+    let body = "{\"usage\":{\"rolling\":{\"status\":\"ok\",\"percent\":30,\"resetsAt\":\"2026-11-21T15:00:00.000Z\"},\"weekly\":{\"status\":\"rate-limited\",\"percent\":100,\"resetsAt\":\"2026-11-23T00:00:00.000Z\"},\"monthly\":{\"status\":\"ok\",\"percent\":50,\"resetsAt\":\"2026-12-01T00:00:00.000Z\"}}}"
+    let r = decode_opencode(body, 200, 1_795_270_000)?
+    assert r.count == 3
+    assert r.windows[0].resets_at == 1_795_273_200
+    assert r.tightest(1_795_270_000) == Option.Some(0u64)
+    assert decode_opencode("", 401, NOW)?.status is .SignedOut
+    assert decode_opencode("", 500, NOW)?.status is .Unreachable
+    assert parse_time("1970-01-01T00:00:00Z")? == 0
+    assert parse_time("2024-02-29T12:30:15.000Z")? == 1_709_209_815
+}
+
+test "opencode: only a plain key ever reaches curl" {
+    assert is_key("oc_live-abc.123")
+    assert !is_key("short")
+    assert !is_key("abcdefgh\nurl = \"https://evil\"")
+    assert !is_key("abcdefgh\" x")
+}
+
+fn at(used: f64) -> Reading {
+    let r = Reading.of(.Ready, NOW)
+    r.push(Window { span: .FiveHour, used, resets_at: NOW + 2_820 })
+    r
+}
+
+test "alerts once when a limit drops past 20% or 5%" {
+    assert at(79.0).new_low(at(70.0), NOW) is .None
+    assert at(82.0).new_low(at(79.0), NOW) is .Some(_)
+    assert at(90.0).new_low(at(82.0), NOW) is .None
+    assert at(96.0).new_low(at(90.0), NOW) is .Some(_)
+    assert at(82.0).new_low(Reading.of(.Waiting, 0), NOW) is .None
+}
+
+test "dates and clocks are local" {
+    let at = 1_745_798_400
+    assert day_name(at, 0) == "Mon, Apr 28"
+    assert day_name(at - 1, 0) == "Sun, Apr 27"
+    assert day_name(1_709_209_815, 0) == "Thu, Feb 29"
+    assert clock(at, 0) == "12:00 AM"
+    assert clock(at, 19_800) == "5:30 AM"
+    assert clock(at + 43_200, 0) == "12:00 PM"
+    assert clock(at + 47_100, 0) == "1:05 PM"
+    assert reset_day(at + 60, at, 0) == "12:01 AM"
+    assert reset_day(at + 86_400, at, 0) == "Tue, Apr 29"
+}
+
+test "each row says when it resets" {
+    let now = 1_745_712_000 - 86_400
+    let s = Window { span: .FiveHour, used: 68.0, resets_at: now + 8_040 }
+    assert window_line(s, now, 0) == "5h session • 2h 14m left"
+    let (a, b) = reset_words(s, now, 0)
+    assert a == "Resets in"
+    assert b == "2h 14m"
+    let w = Window { span: .Weekly, used: 42.0, resets_at: 1_745_798_400 }
+    assert window_line(w, now, 0) == "Weekly • resets Mon"
+    let (c, d) = reset_words(w, now, 0)
+    assert c == "Resets on"
+    assert d == "Mon 12:00 AM"
+    assert window_line(s, now + 9_000, 0) == "5h session • reset"
+}
+
+test "time left follows your pace and stops at the reset" {
+    let w = Window { span: .FiveHour, used: 80.0, resets_at: NOW + 9_000 }
+    assert w.used_percent(NOW) == 80
+    assert w.seconds_of_use(NOW) == 2_250
+    let (a, b) = alert_words(w, NOW, 0)
+    assert a == "You’re almost at your limit!"
+    assert b == "~37 min left in this session."
+    assert Window { used: 10.0, ..w }.seconds_of_use(NOW) == 9_000
+    assert Window { used: 0.0, ..w }.seconds_of_use(NOW) == 9_000
+    assert Window { used: 100.0, ..w }.seconds_of_use(NOW) == 0
+    let (c, d) = alert_words(Window { used: 100.0, ..w }, NOW, 0)
+    assert c == "You’ve hit your limit."
+    assert d == "Resets in 2h 30m."
+    assert about_left(21_000) == "~6h"
+    assert about_left(1_800) == "~30m"
+}
+
+test "a tool is active when its numbers go up" {
+    assert at(20.0).went_up(at(10.0))
+    assert !at(20.0).went_up(at(20.0))
+    assert !at(20.0).went_up(Reading.of(.Waiting, 0))
+    assert at(20.0).used_within(86_400, NOW)
+    assert !at(0.0).used_within(86_400, NOW)
+    let weekly = Reading.of(.Ready, NOW)
+    weekly.push(Window { span: .Weekly, used: 90.0, resets_at: NOW + 900 })
+    assert !weekly.used_within(86_400, NOW)
+    assert weekly.used_within(604_800, NOW)
+    let both = at(30.0)
+    both.push(weekly.windows[0])
+    let .Some(top) = both.fullest(NOW) else { assert false; return }
+    assert top.span is .Weekly
+}
+
+test "claude: moving from Refill replaces only its own line" {
+    let old = "{\n  \"statusLine\": {\"type\": \"command\", \"command\": \"/x/refill-statusline\"},\n  \"model\": \"opus\"\n}\n"
+    assert drop_old_hook(old) == "{\n  \"model\": \"opus\"\n}\n"
+    let mine = "{\n  \"statusLine\": {\"command\": \"mine.sh\"},\n  \"model\": \"opus\"\n}\n"
+    assert drop_old_hook(mine) == mine
+}
+
+test "a nearly full limit says so in words" {
+    let soon = NOW + 8_040
+    let w = Window { span: .FiveHour, used: 68.0, resets_at: soon }
+    assert w.warning(NOW) == ""
+    assert Window { used: 80.0, ..w }.warning(NOW) == "Almost out"
+    assert Window { used: 100.0, ..w }.warning(NOW) == "Limit reached"
+    assert Window { used: 100.0, ..w }.warning(soon) == ""
+    assert reset_line(w, NOW, 0) == "2h 14m left"
+    assert reset_line(Window { resets_at: 0, ..w }, NOW, 0) == "5h session"
+}

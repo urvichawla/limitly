@@ -1,0 +1,15 @@
+namespace app
+
+test "a spring settles fast and barely overshoots" {
+    let s = Spring { goal: 1.0 }
+    let top: f64 = 0.0
+    let frames: u64 = 0
+    while !s.done() && frames < 200 {
+        s.step(0.0166)
+        top = std.num.max(top, s.at)
+        frames += 1
+    }
+    assert s.at == 1.0
+    assert top < 1.05
+    assert frames < 60
+}

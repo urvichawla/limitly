@@ -1,0 +1,79 @@
+namespace core
+
+const HELLO: str = "{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"limitly\",\"title\":\"Limitly\",\"version\":\"0.2.0\"}}}\n"
+const ASK: str = "{\"method\":\"initialized\"}\n{\"id\":1,\"method\":\"account/rateLimits/read\"}\n"
+const MAX_REPLY: u64 = 4_194_304
+
+priv fn codex_window(limits: std.json.Cursor, key: str) -> Option<Window> fails { std.json.Bad } {
+    let .Some(w) = limits.opt_field(key)? else { return .None }
+    .Some(Window {
+        span: Span.from_minutes(w.i64_or("windowDurationMins", 0)?)
+        used: w.f64_or("usedPercent", 0.0)?
+        resets_at: w.i64_or("resetsAt", 0)?
+    })
+}
+
+priv fn plan_named(name: str) -> Plan {
+    match name {
+        "free" => .Free
+        "plus" => .Plus
+        "pro" => .Pro
+        "team" => .Team
+        "business" => .Business
+        _ => .Unknown
+    }
+}
+
+priv fn mentions_sign_in(message: str) -> bool {
+    message.contains("auth") || message.contains("login") || message.contains("log in") || message.contains("sign in")
+}
+
+pub fn decode_codex(line: [u8], now: i64) -> Reading fails { std.json.Bad } {
+    let root = std.json.Cursor.new(line)
+    if root.opt_field("error")? is .Some(e) {
+        return Reading.of(if mentions_sign_in(e.str_or("message", "")?) { .SignedOut } else { .Unreachable }, now)
+    }
+    let limits = root.field("result")?.field("rateLimits")?
+    let r = Reading.of(.Ready, now)
+    r.plan = plan_named(limits.opt_str("planType")? ?? "")
+    if codex_window(limits, "primary")? is .Some(w) { r.push(w) }
+    if codex_window(limits, "secondary")? is .Some(w) { r.push(w) }
+    if r.count == 0 { Reading.of(.NoPlan, now) } else { r }
+}
+
+priv fn reply_to(mut child: std.sys.IoChild, mut seen: std.bytes.Bytes, id: i64) -> str fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    loop (from: u64 = 0) {
+        let bytes = seen.view_of()
+        let end = from
+        while end < bytes.len() && bytes[end] != '\n' { end += 1 }
+        if end < bytes.len() {
+            let line = bytes[from..end]
+            if line.len() > 0 && std.json.Cursor.new(line).i64_or("id", -1)? == id { break std.text.from_utf8_slice(line)? }
+            continue(end + 1)
+        }
+        if seen.len() > MAX_REPLY || child.read_stdout_within(mut seen, 15 * SECOND)? == 0 {
+            fail std.sys.io(.BrokenPipe, "codex")
+        }
+        continue(from)
+    }
+}
+
+pub fn fetch_codex(home: str, program: str, now: i64) -> Reading needs { std.sys.Process } {
+    let command = std.sys.command(program)
+    std.sys.arg(mut command, "app-server")
+    command.env = .Some(child_env(home, program))
+    std.sys.timeout(mut command, 20 * SECOND)
+    let options = std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }
+    let child = try { std.sys.spawn_io(command, options)? } catch { std.sys.IoError { .. } => return Reading.of(.Unreachable, now) }
+    let reading = try {
+        let seen = std.bytes.Bytes.new()
+        child.write_all(HELLO)?
+        let _ = reply_to(mut child, mut seen, 0)?
+        child.write_all(ASK)?
+        decode_codex(reply_to(mut child, mut seen, 1)?, now)?
+    } catch {
+        std.sys.IoError { .. } | std.json.Bad { .. } | std.Malformed { .. } => Reading.of(.Unreachable, now)
+    }
+    std.sys.IoChild.abort(move child)
+    reading
+}
