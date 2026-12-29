@@ -155,15 +155,15 @@ test "time left follows your pace and stops at the reset" {
     let w = Window { span: .FiveHour, used: 80.0, resets_at: NOW + 9_000 }
     assert w.used_percent(NOW) == 80
     assert w.seconds_of_use(NOW) == 2_250
-    let (a, b) = alert_words(w, NOW, 0)
-    assert a == "You’re almost at your limit!"
-    assert b == "~37 min left in this session."
+    let (a, b) = forecast("Claude", w, NOW, 0)
+    assert a == "Claude runs out in 37m"
+    assert b == "At this speed your 5h session ends 1h 52m early."
     assert Window { used: 10.0, ..w }.seconds_of_use(NOW) == 9_000
     assert Window { used: 0.0, ..w }.seconds_of_use(NOW) == 9_000
     assert Window { used: 100.0, ..w }.seconds_of_use(NOW) == 0
-    let (c, d) = alert_words(Window { used: 100.0, ..w }, NOW, 0)
-    assert c == "You’ve hit your limit."
-    assert d == "Resets in 2h 30m."
+    let (c, d) = forecast("Claude", Window { used: 100.0, ..w }, NOW, 0)
+    assert c == "Claude is full"
+    assert d == "Your 5h session is back in 2h 30m."
     assert about_left(21_000) == "~6h"
     assert about_left(1_800) == "~30m"
 }

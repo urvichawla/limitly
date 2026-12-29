@@ -47,6 +47,11 @@ pub shareable extern service Mac {
     @c_symbol("limitly_frame") fn at_frame() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("limitly_hover") fn at_hover() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("limitly_away") fn at_away() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
+    @c_symbol("limitly_hotkey") fn at_hotkey() -> std.ffi.CFn<fn(u64, u64, Obj) -> i32>
+    fn event_target() -> u64 = "GetApplicationEventTarget"
+    fn on_events(target: u64, work: std.ffi.CFn<fn(u64, u64, Obj) -> i32>, count: u64, kinds: u64, me: Obj, mut out: u64) -> i32 = "InstallEventHandler"
+    fn hot_key(code: u32, keys: u32, name: u64, target: u64, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey"
+    @c_symbol("limitly_typed") fn at_typed() -> std.ffi.CFn<fn(Obj, Obj, Obj, Obj, Obj) -> bool>
     @c_symbol("limitly_yes") fn at_yes() -> std.ffi.CFn<fn(Obj, Obj) -> bool>
 
     @objc("alloc") fn alloc(cls: Obj) -> Obj
@@ -249,15 +254,21 @@ pub shareable extern service Mac {
     @objc("initWithCGImage:size:") fn init_image(i: Obj, picture: Obj, move size: Size) -> Obj
     @objc("setTemplate:") fn set_template(i: Obj, on: bool)
 
-    @objc_class("NSAlert") fn alert_class() -> Obj
-    @objc("setMessageText:") fn set_message(a: Obj, text: Obj)
-    @objc("setInformativeText:") fn set_details(a: Obj, text: Obj)
-    @objc("addButtonWithTitle:") fn add_button(a: Obj, title: Obj) -> Obj
-    @objc("setAccessoryView:") fn set_accessory(a: Obj, view: Obj)
-    @objc("window") fn window(a: Obj) -> Obj
-    @objc("setInitialFirstResponder:") fn focus(w: Obj, view: Obj)
-    @objc("runModal") fn run_modal(a: Obj) -> i64
     @objc_class("NSSecureTextField") fn secret_class() -> Obj
+    @objc("setKeyEquivalent:") fn set_key(b: Obj, key: Obj)
+    @objc("setDrawsBackground:") fn set_backed(f: Obj, on: bool)
+    @objc("setFocusRingType:") fn set_focus_ring(f: Obj, kind: u64)
+    @objc("setFont:") fn set_font(f: Obj, font: Obj)
+    @objc("setStringValue:") fn set_value(f: Obj, text: Obj)
+    @objc("makeFirstResponder:") fn focus_on(w: Obj, view: Obj) -> bool
+    @objc_class("NSPasteboard") fn pasteboard_class() -> Obj
+    @objc("generalPasteboard") fn pasteboard(cls: Obj) -> Obj
+    @objc("clearContents") fn clear_pasteboard(p: Obj) -> i64
+    @objc("setData:forType:") fn put_data(p: Obj, data: Obj, kind: Obj) -> bool
+    @objc_class("NSBitmapImageRep") fn bitmap_class() -> Obj
+    @objc("initWithCGImage:") fn init_bitmap(b: Obj, picture: Obj) -> Obj
+    @objc("representationUsingType:properties:") fn encode_bitmap(b: Obj, kind: u64, how: Obj) -> Obj
+    @objc("writeToFile:atomically:") fn write_file(d: Obj, path: Obj, whole: bool) -> bool
     @objc("setPlaceholderString:") fn set_placeholder(f: Obj, text: Obj)
     @objc("stringValue") fn value(f: Obj) -> Obj
 

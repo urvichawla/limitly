@@ -1,0 +1,88 @@
+namespace app
+
+const TALL: f64 = 78.0
+
+@derive(Copy)
+pub struct Urgent { index: u64, window: core.Window }
+
+pub fn most_urgent(s: State, at: i64) -> Option<Urgent> needs { Mac } {
+    let top: Option<Urgent> = .None
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let .Some(w) = s.readings[index].tightest_window(at) else { continue }
+        if top is .Some(other) && !core.worse(w, other.window, at) { continue }
+        top = .Some(Urgent { index, window: w })
+    }
+    top
+}
+
+pub fn next_tool(s: State, at: i64) -> Option<u64> needs { Mac } {
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    let count: u64 = 0
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let .Some(left) = s.readings[index].tightest(at) else { continue }
+        count += 1
+        if left <= most { continue }
+        most = left
+        best = .Some(index)
+    }
+    if count < 2 { .None } else { best }
+}
+
+pub fn left_of(s: State, index: u64, at: i64) -> u64 { s.readings[index].tightest(at) ?? 0 }
+
+priv fn half(g: Grid, i: u64, top: f64) -> Rect {
+    let w = (g.wide - 14.0) / 2.0
+    Rect { x: g.left + (w + 14.0) * i.to_f64(), y: top, w, h: TALL }
+}
+
+priv fn next_words(s: State, at: i64) -> (str, str) needs { Mac } {
+    if next_tool(s, at) is .Some(index) {
+        let name = core.TOOLS[index].name()
+        return ("Use $name next", "It has the most room, with ${left_of(s, index, at)}% left.")
+    }
+    ("Which tool next?", "Connect a second tool and Limitly will pick.")
+}
+
+pub fn lay_out_advice(view: Obj, me: Obj, s: State, g: Grid, top: f64, at: i64) needs { Mac } {
+    if most_urgent(s, at) is .Some(u) {
+        let (first, second) = core.forecast(core.TOOLS[u.index].name(), u.window, at, zone())
+        hot(view, me, SEE_URGENT, half(g, 0, top), "$first. $second")
+    }
+    if next_tool(s, at) is .Some(_) {
+        let (first, second) = next_words(s, at)
+        hot(view, me, SEE_NEXT, half(g, 1, top), "$first. $second")
+    }
+}
+
+priv fn draw_note(b: Rect, first: str, second: str, look: Look) needs { Mac, std.Unsafe } {
+    let mid = b.y + b.h / 2.0
+    say(first, b.x + 76.0, mid - 11.0, Type { size: 16.0, weight: SEMIBOLD, color: look.title })
+    say(second, b.x + 76.0, mid + 11.0, Type { size: 13.0, weight: REGULAR, color: look.soft })
+}
+
+priv fn badge(b: Rect, look: Look) needs { Mac } { dot(b.x + 40.0, b.y + b.h / 2.0, 22.0, if look.dark { 0x222222 } else { 0xf1f1f1 }) }
+
+pub fn draw_forecast(b: Rect, u: Urgent, look: Look, at: i64) needs { Mac, std.Unsafe } {
+    let (first, second) = core.forecast(core.TOOLS[u.index].name(), u.window, at, zone())
+    card(b, 14.0, look)
+    badge(b, look)
+    let icon = match u.window.outlook(at) { .Unknown => "clock", .Fine => "checkmark", .Short(_) => "hourglass", .Out => "pause" }
+    symbol(icon, b.x + 40.0, b.y + b.h / 2.0, 18.0, SEMIBOLD, look.title)
+    draw_note(b, first, second, look)
+}
+
+pub fn draw_advice(s: State, g: Grid, top: f64, look: Look, at: i64) needs { Mac, std.Unsafe } {
+    let .Some(u) = most_urgent(s, at) else { return }
+    draw_forecast(half(g, 0, top), u, look, at)
+    let b = half(g, 1, top)
+    let (first, second) = next_words(s, at)
+    card(b, 14.0, look)
+    badge(b, look)
+    if next_tool(s, at) is .Some(index) { logo(core.TOOLS[index], b.x + 40.0, b.y + TALL / 2.0, 24.0, look) } else { symbol("arrow.left.arrow.right", b.x + 40.0, b.y + TALL / 2.0, 16.0, SEMIBOLD, look.title) }
+    draw_note(b, first, second, look)
+}

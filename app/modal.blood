@@ -1,0 +1,204 @@
+namespace app
+
+const CARD: f64 = 432.0
+const FIELD_TALL: f64 = 42.0
+pub const FIELD: i64 = 900
+const RETURN: str = "\r"
+const ESCAPE: str = "\u{1b}"
+
+@derive(Copy, Eq)
+pub enum Modal { None, Claude, Key, BadKey, KeyFailed, HasLine, Unreadable, CantSave, CantRemove, Share }
+
+struct Words { icon: str, title: str, first: str, second: str, third: str, yes: str, no: str }
+
+priv fn words_of(kind: Modal) -> Words {
+    let no = "Cancel"
+    match kind {
+        .Claude => Words { icon: "claude", title: "Connect Claude Code", first: "Limitly adds a small status line to Claude Code that", second: "passes your limits here. You need Pro, Max or Ultra.", third: "Your current settings are backed up first.", yes: "Connect", no }
+        .Key => Words { icon: "opencode", title: "Add your OpenCode key", first: "Copy your API key from the OpenCode Console.", second: "It stays in your Mac’s Keychain and is only sent", third: "to opencode.ai.", yes: "Save key", no }
+        .BadKey => Words { icon: "opencode", title: "That key doesn’t look right", first: "Copy the whole key again from the", second: "OpenCode Console and paste it here.", third: "", yes: "Save key", no }
+        .KeyFailed => Words { icon: "key", title: "Couldn’t save your key", first: "Your Mac’s Keychain didn’t accept it.", second: "Please try again.", third: "", yes: "Try again", no }
+        .HasLine => Words { icon: "terminal", title: "You already have a status line", first: "Limitly won’t replace it.", second: "The guide shows how to use both together.", third: "", yes: "Open guide", no: "Close" }
+        .Unreadable => Words { icon: "exclamationmark.triangle", title: "Couldn’t read your settings", first: "There may be a typo in", second: "~/.claude/settings.json", third: "Fix it, then connect again.", yes: "", no: "Close" }
+        .CantSave => Words { icon: "exclamationmark.triangle", title: "Couldn’t save your settings", first: "Check that you can edit", second: "~/.claude/settings.json", third: "Then connect again.", yes: "", no: "Close" }
+        .CantRemove => Words { icon: "exclamationmark.triangle", title: "Couldn’t turn Claude off", first: "Remove the statusLine entry yourself from", second: "~/.claude/settings.json", third: "", yes: "", no: "Close" }
+        _ => Words { icon: "", title: "", first: "", second: "", third: "", yes: "", no: "Close" }
+    }
+}
+
+priv fn has_field(kind: Modal) -> bool { kind is .Key | .BadKey }
+
+priv fn text_lines(w: Words) -> f64 { if w.third.is_empty() { 2.0 } else { 3.0 } }
+
+priv fn card_box(g: Grid, kind: Modal) -> Rect {
+    let field = if has_field(kind) { FIELD_TALL + 18.0 } else { 0.0 }
+    let tall = 128.0 + text_lines(words_of(kind)) * 21.0 + field + 84.0
+    Rect { x: (g.w - CARD) / 2.0, y: (g.h - tall) / 2.0 - 10.0, w: CARD, h: tall }
+}
+
+priv fn field_box(b: Rect) -> Rect { Rect { x: b.x + 28.0, y: b.y + b.h - 84.0 - FIELD_TALL, w: b.w - 56.0, h: FIELD_TALL } }
+
+priv fn button_box(b: Rect, i: u64, count: u64) -> Rect {
+    let w = (b.w - 56.0 - 12.0 * (count - 1).to_f64()) / count.to_f64()
+    Rect { x: b.x + 28.0 + (w + 12.0) * i.to_f64(), y: b.y + b.h - 64.0, w, h: 40.0 }
+}
+
+priv fn press_key(view: Obj, tag: i64, key: str) needs { Mac } {
+    if Mac.child(view, tag) is .Some(b) { Mac.set_key(b, text(key)) }
+}
+
+priv fn secret_field(view: Obj, me: Obj) -> Obj needs { Mac } {
+    if Mac.child(view, FIELD) is .Some(old) { return old }
+    let f = Mac.autorelease(Mac.init_view(Mac.alloc(Mac.secret_class()), Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }))
+    Mac.set_tag(f, FIELD)
+    Mac.set_delegate(f, me)
+    Mac.set_bordered(f, false)
+    Mac.set_backed(f, false)
+    Mac.set_focus_ring(f, 1)
+    Mac.set_font(f, Mac.digit_font(Mac.font_class(), 14.0, REGULAR))
+    Mac.set_placeholder(f, text("Paste your API key"))
+    Mac.add_view(view, f)
+    f
+}
+
+pub fn lay_out_modal(view: Obj, me: Obj, s: State, g: Grid) needs { Mac } {
+    start_buttons(view)
+    if s.modal is .Share { lay_out_share(view, me, g); press_key(view, MODAL_NO, ESCAPE); return }
+    let w = words_of(s.modal)
+    let b = card_box(g, s.modal)
+    let count = if w.yes.is_empty() { 1u64 } else { 2u64 }
+    hot(view, me, MODAL_NO, button_box(b, 0, count), w.no)
+    press_key(view, MODAL_NO, ESCAPE)
+    if count == 2 {
+        hot(view, me, MODAL_YES, button_box(b, 1, count), w.yes)
+        press_key(view, MODAL_YES, RETURN)
+    }
+    if has_field(s.modal) {
+        let r = field_box(b)
+        let f = secret_field(view, me)
+        Mac.set_frame(f, Rect { x: r.x + 12.0, y: r.y + 11.0, w: r.w - 24.0, h: 20.0 })
+        Mac.hide(f, false)
+    } else if Mac.child(view, FIELD) is .Some(f) {
+        Mac.hide(f, true)
+    }
+}
+
+pub fn open_modal(me: Obj, kind: Modal) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    s.modal = kind
+    s.shared = .Nothing
+    save(me, s)
+    rise_modal(me)
+    open_dashboard(me, s.page)
+    if !has_field(kind) { return }
+    let .Some(window) = state(me).dashboard else { return }
+    let f = secret_field(Mac.content(window), me)
+    Mac.set_value(f, text(""))
+    let _ = Mac.focus_on(window, f)
+}
+
+pub fn close_modal(me: Obj) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    s.modal = .None
+    save(me, s)
+    let .Some(window) = s.dashboard else { return }
+    let view = Mac.content(window)
+    let _ = Mac.focus_on(window, view)
+    if Mac.child(view, FIELD) is .Some(f) {
+        Mac.set_value(f, text(""))
+        Mac.hide(f, true)
+    }
+}
+
+priv fn forget_reading(me: Obj, index: u64) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    s.readings[index] = core.Reading.of(.Waiting, 0)
+    save(me, s)
+}
+
+pub fn start_again(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    forget_reading(me, index)
+    refresh(me)
+}
+
+pub fn answer_modal(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let s = state(me)
+    match s.modal {
+        .Claude => {
+            let wrong = connect_claude()
+            if wrong is .None { close_modal(me); start_again(me, 0) } else { open_modal(me, wrong) }
+        }
+        .Key | .BadKey => {
+            let .Some(window) = s.dashboard else { return }
+            let key = string(Mac.value(secret_field(Mac.content(window), me))).trim()
+            if !core.is_key(key) { open_modal(me, .BadKey); return }
+            if !write_key(key) { open_modal(me, .KeyFailed); return }
+            close_modal(me)
+            start_again(me, 2)
+        }
+        .KeyFailed => open_modal(me, .Key)
+        .HasLine => { close_modal(me); open_guide() }
+        _ => close_modal(me)
+    }
+}
+
+@c_fn("limitly_typed")
+pub fn on_typed(me: Obj, _cmd: Obj, _field: Obj, _editor: Obj, what: Obj) -> bool {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs } {
+        let leave = what.raw == Mac.sel(c"cancelOperation:").raw || what.raw == Mac.sel(c"complete:").raw
+        if !leave && what.raw != Mac.sel(c"insertNewline:").raw { return false }
+        if leave { close_modal(me) } else { answer_modal(me) }
+        update_ui(me)
+        true
+    }
+}
+
+pub fn push_button(r: Rect, label: str, strong: bool, look: Look) needs { Mac, std.Unsafe } {
+    if strong { fill(box(r, 11.0), ink(look.title)) } else { fill(box(r, 11.0), ink(if look.dark { 0x2a2a2a } else { 0xefefef })) }
+    say_middle(label, r.x + r.w / 2.0, r.y + r.h / 2.0, Type { size: 14.0, weight: MEDIUM, color: if strong { look.page } else { look.title } })
+}
+
+pub fn draw_sheet(b: Rect, look: Look) needs { Mac } {
+    for i in 0..10 {
+        let grow = i.to_f64() * 2.4
+        fill(box(Rect { x: b.x - grow, y: b.y - grow + 9.0, w: b.w + grow * 2.0, h: b.h + grow * 2.0 }, 20.0 + grow), ink_with(0x000000, 0.014))
+    }
+    let path = box(b, 20.0)
+    fill(path, ink(if look.dark { 0x181818 } else { look.page }))
+    if look.dark { stroke(path, ink(0x333333), 1.0) }
+}
+
+pub fn draw_modal(me: Obj, s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let shown = std.num.clamp(m.modal.at, 0.0, 1.0)
+    fill(box(Rect { x: 0.0, y: 0.0, w: g.w, h: g.h }, 0.0), ink_with(0x000000, shown * if look.dark { 0.62 } else { 0.34 }))
+    let c = Mac.raw_context(Mac.context(Mac.context_class()))
+    Mac.save_look(c)
+    defer Mac.restore_look(c)
+    Mac.fade_all(c, shown)
+    Mac.shift(c, 0.0, 16.0 * (1.0 - shown))
+    if s.modal is .Share { draw_share_sheet(me, s, g, look); return }
+    let w = words_of(s.modal)
+    let b = card_box(g, s.modal)
+    draw_sheet(b, look)
+    let x = b.x + b.w / 2.0
+    fill(box(Rect { x: x - 27.0, y: b.y + 28.0, w: 54.0, h: 54.0 }, 15.0), ink(if look.dark { 0x272727 } else { 0xf3f3f3 }))
+    match w.icon {
+        "claude" => logo(.Claude, x, b.y + 55.0, 31.0, look)
+        "opencode" => logo(.OpenCode, x, b.y + 55.0, 31.0, look)
+        _ => symbol(w.icon, x, b.y + 55.0, 23.0, MEDIUM, look.title)
+    }
+    say_middle(w.title, x, b.y + 104.0, Type { size: 19.0, weight: SEMIBOLD, color: look.title })
+    let type = Type { size: 14.0, weight: REGULAR, color: look.soft }
+    say_middle(w.first, x, b.y + 133.0, type)
+    say_middle(w.second, x, b.y + 154.0, type)
+    say_middle(w.third, x, b.y + 175.0, type)
+    if has_field(s.modal) {
+        let r = field_box(b)
+        let path = box(r, 10.0)
+        fill(path, ink(if look.dark { 0x101010 } else { 0xfafafa }))
+        stroke(path, ink(look.title), 1.2)
+    }
+    let count = if w.yes.is_empty() { 1u64 } else { 2u64 }
+    push_button(button_box(b, 0, count), w.no, count == 1, look)
+    if count == 2 { push_button(button_box(b, 1, count), w.yes, true, look) }
+}

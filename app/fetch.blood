@@ -54,7 +54,7 @@ pub fn on_fetch(at: u64) {
 
 @c_fn("limitly_fetched")
 pub fn on_fetched(at: u64) {
-    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs } {
         let j = job(at).read()
         Mac.free(at)
         let s = state(j.owner)
@@ -63,8 +63,11 @@ pub fn on_fetched(at: u64) {
         let fresh = j.reading.after(last)
         s.readings[j.index] = fresh
         save(j.owner, s)
+        note_use(j.owner, j.index, fresh)
+        watch_resets(j.index, fresh)
         if fresh.went_up(last) { set_number(active_key(core.TOOLS[j.index]), now()) }
         alert_if_low(j.owner, j.index, fresh, last)
+        tell_if_back(j.owner)
         update_ui(j.owner)
     }
 }
@@ -85,6 +88,7 @@ pub fn on_tidy(me: Obj, _cmd: Obj, _none: Option<Obj>) {
 pub fn on_minute(me: Obj, _cmd: Obj, _timer: Obj) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live } {
         if now() - state(me).refreshed_at >= wait_minutes() * 60 - EARLY { refresh(me) } else { fetch(me, 0) }
+        tell_if_back(me)
         update_ui(me)
         Mac.after(me, Mac.sel(c"tidy:"), .None, 1.0)
     }

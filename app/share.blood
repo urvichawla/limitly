@@ -1,0 +1,136 @@
+namespace app
+
+const CARD_W: f64 = 1200.0
+const CARD_H: f64 = 675.0
+const PIXELS: f64 = 1.3333333
+const VIEW_W: f64 = 640.0
+const VIEW_H: f64 = 360.0
+const PNG: u64 = 4
+const POST_URL: str = "https://x.com/intent/post?text=My%20week%20in%20AI%2C%20tracked%20with%20Limitly&url=https%3A%2F%2Fgithub.com%2Furvichawla%2Flimitly"
+
+@derive(Copy, Eq)
+pub enum Shared { Nothing, Copied, Saved, Failed, Posted }
+
+priv fn sheet(g: Grid) -> Rect { Rect { x: (g.w - VIEW_W - 56.0) / 2.0, y: (g.h - VIEW_H - 166.0) / 2.0, w: VIEW_W + 56.0, h: VIEW_H + 166.0 } }
+priv fn share_button(b: Rect, i: u64) -> Rect {
+    let w = (b.w - 56.0 - 24.0) / 3.0
+    Rect { x: b.x + 28.0 + (w + 12.0) * i.to_f64(), y: b.y + b.h - 64.0, w, h: 40.0 }
+}
+
+pub fn lay_out_share(view: Obj, me: Obj, g: Grid) needs { Mac } {
+    let b = sheet(g)
+    hot(view, me, COPY_CARD, share_button(b, 0), "Copy image")
+    hot(view, me, SAVE_CARD, share_button(b, 1), "Save to Pictures")
+    hot(view, me, POST_CARD, share_button(b, 2), "Post on X")
+    hot(view, me, MODAL_NO, Rect { x: b.x + b.w - 48.0, y: b.y + 14.0, w: 32.0, h: 32.0 }, "Close")
+}
+
+priv fn draw_share_tool(h: core.History, tool: u64, r: Rect, most: f64, look: Look) needs { Mac, std.Unsafe } {
+    logo(core.TOOLS[tool], r.x + 22.0, r.y + 22.0, 42.0, look)
+    say(core.TOOLS[tool].name(), r.x + 58.0, r.y + 22.0, Type { size: 28.0, weight: MEDIUM, color: look.title })
+    say(points(h.total(tool, 7)), r.x - 2.0, r.y + 92.0, Type { size: 68.0, weight: BOLD, color: look.title })
+    say("of a week’s limit used", r.x, r.y + 142.0, Type { size: 20.0, weight: REGULAR, color: look.soft })
+    let plot = Rect { x: r.x, y: r.y + 174.0, w: r.w, h: 86.0 }
+    let step = plot.w / 7.0
+    let wide = std.num.min(44.0, step * 0.56)
+    for i in 0..7 {
+        let n = h.on_day(tool, 6 - i)
+        let tall = if n > 0.0 { std.num.max(8.0, plot.h * n / most) } else { 4.0 }
+        fill(box(Rect { x: plot.x + step * i.to_f64() + (step - wide) / 2.0, y: plot.y + plot.h - tall, w: wide, h: tall }, std.num.min(7.0, tall / 2.0)), ink(if n > 0.0 { look.title } else { look.track }))
+        say_middle(core.weekday_of(h.today - 6 + i.to_i64()), plot.x + step * (i.to_f64() + 0.5), plot.y + plot.h + 20.0, Type { size: 16.0, weight: REGULAR, color: look.soft })
+    }
+}
+
+priv fn draw_card(h: core.History, look: Look) needs { Mac, std.Unsafe } {
+    fill(box(Rect { x: 0.0, y: 0.0, w: CARD_W, h: CARD_H }, 0.0), ink(look.page))
+    mark(96.0, 92.0, 26.0, look.title, 0.0)
+    say("Limitly", 136.0, 92.0, Type { size: 34.0, weight: SEMIBOLD, color: look.title })
+    say_right("${core.short_date(h.today - 6)} – ${core.short_date(h.today)}", CARD_W - 70.0, 92.0, Type { size: 25.0, weight: REGULAR, color: look.soft })
+    say("My week in AI", 67.0, 184.0, Type { size: 62.0, weight: BOLD, color: look.title })
+    let picked: [u64; 3] = [0, 0, 0]
+    let count: u64 = 0
+    for tool in 0..3 {
+        if h.total(tool, 7) <= 0.0 { continue }
+        picked[count] = tool
+        count += 1
+    }
+    if count > 0 {
+        let gap = 56.0
+        let wide = (CARD_W - 140.0 - gap * (count - 1).to_f64()) / count.to_f64()
+        let most = highest(h, 7)
+        for i in 0..count {
+            let x = 70.0 + (wide + gap) * i.to_f64()
+            draw_share_tool(h, picked[i], Rect { x, y: 250.0, w: wide, h: 300.0 }, most, look)
+            if i > 0 { rule(x - gap / 2.0, 254.0, 2.0, 280.0, look) }
+        }
+    }
+    rule(70.0, 584.0, CARD_W - 140.0, 2.0, look)
+    if h.busiest(7) is .Some(day) { say("Busiest day: ${core.long_weekday(day)}", 70.0, 625.0, Type { size: 24.0, weight: MEDIUM, color: look.title }) }
+    say_right("github.com/urvichawla/limitly", CARD_W - 70.0, 625.0, Type { size: 22.0, weight: REGULAR, color: look.soft })
+}
+
+pub fn draw_share_sheet(me: Obj, s: State, g: Grid, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let b = sheet(g)
+    draw_sheet(b, look)
+    say("Share your week", b.x + 28.0, b.y + 31.0, Type { size: 19.0, weight: SEMIBOLD, color: look.title })
+    say(if s.shared is .Posted { "Image copied. Press ⌘V in your post to add it." } else { "Only percentages are shared. No chats, names or account details." }, b.x + 28.0, b.y + 57.0, Type { size: 13.0, weight: REGULAR, color: look.soft })
+    symbol("xmark", b.x + b.w - 32.0, b.y + 30.0, 13.0, SEMIBOLD, look.soft)
+    let frame = Rect { x: b.x + 28.0, y: b.y + 78.0, w: VIEW_W, h: VIEW_H }
+    let c = Mac.raw_context(Mac.context(Mac.context_class()))
+    Mac.save_look(c)
+    Mac.shift(c, frame.x, frame.y)
+    Mac.stretch(c, VIEW_W / CARD_W, VIEW_W / CARD_W)
+    draw_card(past(me), look)
+    Mac.restore_look(c)
+    stroke(box(frame, 2.0), ink(look.line), 1.0)
+    push_button(share_button(b, 0), if s.shared is .Copied { "Copied" } else { "Copy image" }, false, look)
+    push_button(share_button(b, 1), match s.shared { .Saved => "Saved to Pictures", .Failed => "Couldn’t save", _ => "Save to Pictures" }, false, look)
+    push_button(share_button(b, 2), "Post on X", true, look)
+}
+
+priv fn card_png(me: Obj, look: Look) -> Obj needs { Mac, std.Unsafe, std.sys.Clock } {
+    let wide = (CARD_W * PIXELS + 0.5).to_u64()
+    let tall = (CARD_H * PIXELS + 0.5).to_u64()
+    let colors = Mac.color_space()
+    let c = Mac.canvas(0, wide, tall, 8, wide * 4, colors, 1)
+    Mac.cf_release(colors)
+    Mac.shift(c, 0.0, tall.to_f64())
+    Mac.stretch(c, PIXELS, 0.0 - PIXELS)
+    let before = Mac.context_now(Mac.context_class())
+    Mac.use_context(Mac.context_class(), .Some(Mac.wrap_context(Mac.context_class(), c, true)))
+    draw_card(past(me), look)
+    Mac.use_context(Mac.context_class(), before)
+    let picture = Mac.picture(c)
+    let image = Mac.autorelease(Mac.init_bitmap(Mac.alloc(Mac.bitmap_class()), picture))
+    let out = Mac.encode_bitmap(image, PNG, Mac.dictionary(Mac.dictionary_class()))
+    Mac.cf_release(picture)
+    Mac.cf_release(c)
+    out
+}
+
+priv fn set_shared(me: Obj, how: Shared) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    s.shared = how
+    save(me, s)
+}
+
+priv fn my_look(me: Obj) -> Look needs { Mac, std.Unsafe } { if state(me).dashboard is .Some(w) { look_of(Mac.content(w)) } else { DAY } }
+
+pub fn copy_card(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let board = Mac.pasteboard(Mac.pasteboard_class())
+    let _ = Mac.clear_pasteboard(board)
+    let done = Mac.put_data(board, card_png(me, my_look(me)), text("public.png"))
+    set_shared(me, if done { .Copied } else { .Failed })
+}
+
+pub fn save_card(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env } {
+    let day = core.short_date(past(me).today).replace(" ", "-")
+    let done = Mac.write_file(card_png(me, my_look(me)), text("${home()}/Pictures/Limitly-week-$day.png"), true)
+    set_shared(me, if done { .Saved } else { .Failed })
+}
+
+pub fn post_card(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    copy_card(me)
+    if state(me).shared is .Copied { set_shared(me, .Posted) }
+    open_site(POST_URL)
+}

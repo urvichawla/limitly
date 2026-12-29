@@ -17,8 +17,9 @@ priv fn build_owner() -> Obj needs { Mac } {
     add_method(c, c"expire:", Mac.at_expire().raw(), c"v@:@")
     add_method(c, c"windowDidResignKey:", Mac.at_left().raw(), c"v@:@")
     add_method(c, c"applicationShouldHandleReopen:hasVisibleWindows:", Mac.at_reopen().raw(), c"B@:@B")
+    add_method(c, c"control:textView:doCommandBySelector:", Mac.at_typed().raw(), c"B@:@@:")
     Mac.finish_class(c)
-    Mac.init(Mac.create(c, std.mem.size_of<State>() + std.mem.size_of<Motion>()))
+    Mac.init(Mac.create(c, std.mem.size_of<State>() + std.mem.size_of<Motion>() + std.mem.size_of<core.History>()))
 }
 
 priv fn add_menu(bar: Obj, items: [(str, std.ffi.CStr, str)]) needs { Mac } {
@@ -48,7 +49,7 @@ priv fn repeat(me: Obj, seconds: f64, name: std.ffi.CStr) needs { Mac } {
     Mac.set_tolerance(Mac.every(Mac.timer_class(), seconds, me, Mac.sel(name), .None, true), seconds / 5.0)
 }
 
-priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let item = Mac.retain(Mac.new_item(Mac.bar(Mac.bar_class()), FITS))
     let button = Mac.button(item)
     Mac.set_target(button, me)
@@ -62,7 +63,11 @@ priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
         notice: new_panel(me, .Notice)
         readings: [waiting, waiting, waiting]
     })
+    load_past(me)
     start_motion(me)
+    let s = state(me)
+    s.shortcut = listen_for_shortcut(me)
+    save(me, s)
     settle_knobs(me)
     update_ui(me)
     refresh(me)

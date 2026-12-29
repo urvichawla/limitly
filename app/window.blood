@@ -98,6 +98,7 @@ pub fn on_closed(me: Obj, _cmd: Obj, _note: Obj) {
         let s = state(me)
         let .Some(w) = s.dashboard else { return }
         s.dashboard = .None
+        s.modal = .None
         save(me, s)
         Mac.unlisten(Mac.main_center(Mac.center_class()), me, .None, .Some(w))
         show_widget(me)
@@ -119,7 +120,10 @@ pub fn fit(window: Obj, origin: Point, design: Size, scale: f64) needs { Mac } {
 
 pub fn start_buttons(view: Obj) needs { Mac } {
     let all = Mac.children(view)
-    for i in 0..Mac.count(all) { Mac.hide(Mac.item_at(all, i), true) }
+    for i in 0..Mac.count(all) {
+        let b = Mac.item_at(all, i)
+        if Mac.tag(b) != FIELD { Mac.hide(b, true) }
+    }
 }
 
 pub fn hot(view: Obj, me: Obj, action: i64, r: Rect, spoken: str) needs { Mac } {
@@ -162,7 +166,9 @@ priv fn hover_round(kind: Kind, tag: i64) -> f64 {
     if tag == PICK_RANGE { return 20.0 }
     if tag == OPEN_SETTINGS || tag == HOME || tag == CLOSE_NOTICE || tag == REFRESH { return 18.0 }
     if tag >= CONNECT && tag < DETAIL { return 15.0 }
-    if tag == VISIT_REPO { return 14.0 }
+    if tag == VISIT_REPO || tag == SHARE { return 14.0 }
+    if tag >= MODAL_YES && tag <= POST_CARD { return 11.0 }
+    if tag == SEE_URGENT || tag == SEE_NEXT { return 14.0 }
     if tag == PICK_EVERY { return if kind is .Dashboard { 15.0 } else { 8.0 } }
     if tag >= SET_SIDE { return 9.0 }
     if tag >= SET_THEME { return 12.0 }
@@ -215,7 +221,7 @@ pub fn on_hover(view: Obj, _cmd: Obj, event: Obj) {
         for i in 0..Mac.count(all) {
             let b = Mac.item_at(all, i)
             let r = Mac.frame(b)
-            if !Mac.is_hidden(b) && at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h { found = Mac.tag(b) }
+            if Mac.tag(b) != FIELD && !Mac.is_hidden(b) && at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h { found = Mac.tag(b) }
         }
         set_hover(view, found)
     }

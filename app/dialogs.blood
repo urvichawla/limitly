@@ -1,54 +1,17 @@
 namespace app
 
-const FIRST_BUTTON: i64 = 1000
-
-priv fn new_alert(title: str, details: str) -> Obj needs { Mac } {
-    Mac.activate(shared_app(), true)
-    let a = Mac.autorelease(Mac.new(Mac.alert_class()))
-    Mac.set_message(a, text(title))
-    Mac.set_details(a, text(details))
-    a
-}
-
-pub fn tell(title: str, details: str) needs { Mac } { let _ = Mac.run_modal(new_alert(title, details)) }
-
-pub fn ask(title: str, details: str, yes: str) -> bool needs { Mac } {
-    let a = new_alert(title, details)
-    let _ = Mac.add_button(a, text(yes))
-    let _ = Mac.add_button(a, text("Cancel"))
-    Mac.run_modal(a) == FIRST_BUTTON
-}
-
-pub fn ask_secret(title: str, details: str, hint: str) -> Option<str> needs { Mac } {
-    let a = new_alert(title, details)
-    let _ = Mac.add_button(a, text("Save"))
-    let _ = Mac.add_button(a, text("Cancel"))
-    let field = Mac.autorelease(Mac.init_view(Mac.alloc(Mac.secret_class()), Rect { x: 0.0, y: 0.0, w: 260.0, h: 24.0 }))
-    Mac.set_placeholder(field, text(hint))
-    Mac.set_accessory(a, field)
-    Mac.focus(Mac.window(a), field)
-    if Mac.run_modal(a) != FIRST_BUTTON { return .None }
-    .Some(string(Mac.value(field)).trim())
-}
-
 pub fn hook_path() -> str needs { Mac } {
     "${string(Mac.bundle_path(Mac.bundle(Mac.bundle_class())))}/Contents/Helpers/${core.HOOK}"
 }
 
-pub fn connect_claude() -> bool needs { Mac, std.sys.Env, std.sys.Fs } {
-    let yes = ask(
-        "Connect Claude Code?",
-        "Limitly adds a status line to Claude Code. It shows how much of your limits you’ve used under the prompt and passes the same numbers to Limitly.\n\nYou need a Pro, Max or Ultra plan. Your current settings are copied to settings.json.before-limitly first.",
-        "Connect",
-    )
-    if !yes { return false }
+pub fn connect_claude() -> Modal needs { Mac, std.sys.Env, std.sys.Fs } {
     try {
         core.connect_claude(home(), hook_path())?
-        true
+        .None
     } catch {
-        core.SetupError.HasStatusLine => { tell("You already have a status line", "Limitly won’t replace it. The README shows how to use both."); false }
-        core.SetupError.NotReadable => { tell("Couldn’t read Claude Code’s settings", "Check ~/.claude/settings.json for a typo, then try again."); false }
-        std.sys.IoError { .. } => { tell("Couldn’t save Claude Code’s settings", "Check that you can edit ~/.claude/settings.json, then try again."); false }
+        core.SetupError.HasStatusLine => .HasLine
+        core.SetupError.NotReadable => .Unreadable
+        std.sys.IoError { .. } => .CantSave
     }
 }
 
@@ -57,17 +20,6 @@ pub fn disconnect_claude() -> bool needs { Mac, std.sys.Env, std.sys.Fs } {
         core.disconnect_claude(home(), hook_path())?
         true
     } catch {
-        std.sys.IoError { .. } | std.Malformed { .. } => { tell("Couldn’t save Claude Code’s settings", "Remove the statusLine entry from ~/.claude/settings.json yourself."); false }
+        std.sys.IoError { .. } | std.Malformed { .. } => false
     }
-}
-
-pub fn connect_opencode() -> bool needs { Mac, std.Unsafe } {
-    let .Some(key) = ask_secret(
-        "Add your OpenCode key",
-        "Copy your API key from the OpenCode Console. It stays in your Mac’s Keychain and is only sent to opencode.ai.",
-        "API key",
-    ) else { return false }
-    if !core.is_key(key) { tell("That doesn’t look like an API key", "Copy it again from the OpenCode Console."); return false }
-    if !write_key(key) { tell("Couldn’t save the key", "Your Mac’s Keychain didn’t accept it. Try again."); return false }
-    true
 }

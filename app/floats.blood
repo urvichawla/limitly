@@ -4,9 +4,6 @@ const WIDGET_SCALE: f64 = 0.76
 const COLUMN: f64 = 124.0
 const LEAST: f64 = 186.0
 const WIDGET_HEIGHT: f64 = 252.0
-const NOTICE: Size = Size { w: 504.0, h: 128.0 }
-const NOTICE_SCALE: f64 = 0.8
-const NOTICE_SECONDS: i64 = 12
 const PLACE: str = "LimitlyWidget"
 const GAP: f64 = 20.0
 
@@ -85,46 +82,3 @@ pub fn draw_widget(me: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock }
     say_middle("View Dashboard  →", size.w / 2.0, 228.0, Type { size: 16.0, weight: REGULAR, color: look.title })
 }
 
-pub fn notice_spot() -> Point needs { Mac } {
-    let screen = main_screen()
-    Point { x: screen.x + screen.w - NOTICE.w * NOTICE_SCALE - GAP, y: screen.y + screen.h - NOTICE.h * NOTICE_SCALE - 12.0 }
-}
-
-pub fn show_notice(me: Obj, index: u64, w: core.Window) needs { Mac, std.Unsafe, std.sys.Clock } {
-    let s = state(me)
-    s.noticed = index
-    s.noticed_window = w
-    s.notice_ends = now() + NOTICE_SECONDS
-    save(me, s)
-    slide_notice(me, true)
-    fit(s.notice, notice_spot(), NOTICE, NOTICE_SCALE)
-    let view = Mac.content(s.notice)
-    start_buttons(view)
-    hot(view, me, DETAIL + index.to_i64(), Rect { x: 0.0, y: 0.0, w: 440.0, h: NOTICE.h }, "${core.TOOLS[index].name()} is almost at its limit")
-    hot(view, me, CLOSE_NOTICE, Rect { x: 455.0, y: 14.0, w: 36.0, h: 36.0 }, "Close")
-    if !Mac.is_visible(s.notice) { Mac.set_alpha(s.notice, 0.0) }
-    Mac.show(s.notice)
-    Mac.after(me, Mac.sel(c"expire:"), .None, NOTICE_SECONDS.to_f64() + 0.5)
-}
-
-pub fn draw_notice(me: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
-    let s = state(me)
-    let at = now()
-    let r = s.readings[s.noticed]
-    let w = s.noticed_window
-    panel(NOTICE, look)
-    mark(50.0, 57.0, 22.5, look.title, 0.0)
-    symbol("xmark", 473.0, 32.0, 16.0, MEDIUM, look.soft)
-    let (first, second) = core.alert_words(w, at, zone())
-    say("${core.title(core.TOOLS[s.noticed], r)} · ${w.used_percent(at)}%", 95.0, 36.0, Type { size: 20.0, weight: SEMIBOLD, color: look.title })
-    say(first, 95.0, 67.0, Type { size: 18.0, weight: REGULAR, color: look.title })
-    say(second, 95.0, 94.0, Type { size: 16.0, weight: REGULAR, color: look.soft })
-}
-
-@c_fn("limitly_expire")
-pub fn on_expire(me: Obj, _cmd: Obj, _none: Option<Obj>) {
-    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
-        let s = state(me)
-        if now() >= s.notice_ends { slide_notice(me, false) }
-    }
-}

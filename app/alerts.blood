@@ -1,6 +1,40 @@
 namespace app
 
+const ALMOST: f64 = 80.0
+const STALE: i64 = 86_400
+const SPANS: [core.Span; 4] = [.FiveHour, .Weekly, .Monthly, .Other]
+
+priv fn back_key(index: u64, kind: u64) -> str { "${tool_key(core.TOOLS[index])}BackAt$kind" }
+
 pub fn alert_if_low(me: Obj, index: u64, fresh: core.Reading, last: core.Reading) needs { Mac, std.Unsafe, std.sys.Clock } {
     if setting(LIMIT_ALERTS) == .Off { return }
-    if fresh.new_low(last, now()) is .Some(w) { show_notice(me, index, w) }
+    if fresh.new_low(last, now()) is .Some(w) { show_notice(me, index, w, .Low) }
+}
+
+pub fn watch_resets(index: u64, r: core.Reading) needs { Mac, std.sys.Clock } {
+    for i in 0..r.count {
+        let w = r.windows[i]
+        if w.used < ALMOST || w.resets_at <= now() { continue }
+        for kind in 0..SPANS.len() { if SPANS[kind] == w.span { set_number(back_key(index, kind), w.resets_at) } }
+    }
+}
+
+priv fn is_blocked(r: core.Reading, span: core.Span, at: i64) -> bool {
+    for i in 0..r.count { if r.windows[i].span != span && r.windows[i].left(at) == 0 { return true } }
+    false
+}
+
+pub fn tell_if_back(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let at = now()
+    let tools = shown_tools()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        for kind in 0..SPANS.len() {
+            let due = number(back_key(index, kind))
+            if due == 0 || at < due { continue }
+            set_number(back_key(index, kind), 0)
+            if at - due > STALE || setting(LIMIT_ALERTS) == .Off || is_blocked(state(me).readings[index], SPANS[kind], at) { continue }
+            show_notice(me, index, core.Window { span: SPANS[kind], used: 0.0, resets_at: due }, .Back)
+        }
+    }
 }

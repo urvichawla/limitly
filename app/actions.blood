@@ -26,6 +26,16 @@ pub const VISIT_CODE: i64 = 102
 pub const VISIT_DOCS: i64 = 103
 pub const VISIT_X: i64 = 104
 pub const VISIT_REPO: i64 = 105
+pub const MODAL_YES: i64 = 110
+pub const MODAL_NO: i64 = 111
+pub const COPY_CARD: i64 = 112
+pub const SAVE_CARD: i64 = 113
+pub const POST_CARD: i64 = 114
+pub const SHARE: i64 = 115
+pub const SHOW_WEEK: i64 = 116
+pub const SHOW_MONTH: i64 = 117
+pub const SEE_URGENT: i64 = 118
+pub const SEE_NEXT: i64 = 119
 const CODE: str = "https://github.com/urvichawla/limitly"
 const NEWS: str = "https://x.com"
 
@@ -56,7 +66,9 @@ pub fn switch_note(i: u64) -> str {
     }
 }
 
-priv fn open_site(address: str) needs { Mac } { let _ = Mac.open_url(Mac.workspace(Mac.workspace_class()), Mac.url(Mac.url_class(), text(address))) }
+pub fn open_guide() needs { Mac } { open_site("$CODE#readme") }
+
+pub fn open_site(address: str) needs { Mac } { let _ = Mac.open_url(Mac.workspace(Mac.workspace_class()), Mac.url(Mac.url_class(), text(address))) }
 
 pub fn switch_icon(i: u64) -> str {
     match i {
@@ -88,21 +100,14 @@ priv fn toggle_login() needs { Mac } {
     if !done { Mac.beep() }
 }
 
-priv fn forget_reading(me: Obj, index: u64) needs { Mac, std.Unsafe } {
-    let s = state(me)
-    s.readings[index] = core.Reading.of(.Waiting, 0)
-    save(me, s)
-}
-
 priv fn toggle(me: Obj, i: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let on = switch_on(i)
     match i {
         0 | 1 | 2 => {
             let t = core.TOOLS[i]
-            if t is .Claude && on && core.is_connected(home()) && !disconnect_claude() { return }
+            if t is .Claude && on && core.is_connected(home()) && !disconnect_claude() { open_modal(me, .CantRemove); return }
             set_setting(tool_key(t), !on)
-            forget_reading(me, i)
-            refresh(me)
+            start_again(me, i)
         }
         ALERTS => set_setting(LIMIT_ALERTS, !on)
         PERCENT => set_setting(SHOW_PERCENT, !on)
@@ -111,18 +116,12 @@ priv fn toggle(me: Obj, i: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.
     }
 }
 
-priv fn connect(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
-    let done = match core.TOOLS[index] {
-        .Claude => connect_claude()
-        .Codex => {
-            open_site("https://openai.com/codex/")
-            false
-        }
-        .OpenCode => connect_opencode()
+priv fn connect(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    match core.TOOLS[index] {
+        .Claude => open_modal(me, .Claude)
+        .Codex => open_site("https://openai.com/codex/")
+        .OpenCode => open_modal(me, .Key)
     }
-    if !done { return }
-    forget_reading(me, index)
-    refresh(me)
 }
 
 pub fn update_ui(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
@@ -248,7 +247,17 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
         PICK_EVERY => pick_every(me, view)
         GO_LIMITS => go(me, .Limits)
         VISIT_CODE | VISIT_REPO => open_site(CODE)
-        VISIT_DOCS => open_site("$CODE#readme")
+        VISIT_DOCS => open_guide()
+        MODAL_YES => answer_modal(me)
+        MODAL_NO => close_modal(me)
+        COPY_CARD => copy_card(me)
+        SAVE_CARD => save_card(me)
+        POST_CARD => post_card(me)
+        SHARE => open_modal(me, .Share)
+        SHOW_WEEK => set_number(DAYS, 7)
+        SHOW_MONTH => set_number(DAYS, 30)
+        SEE_URGENT => { if most_urgent(state(me), now()) is .Some(u) { go(me, .Detail(u.index)) } }
+        SEE_NEXT => { if next_tool(state(me), now()) is .Some(i) { go(me, .Detail(i)) } }
         VISIT_X => open_site(NEWS)
         OPEN_DASHBOARD | GO_OVERVIEW => open_dashboard(me, .Overview)
         GO_SETTINGS => go(me, .Settings)

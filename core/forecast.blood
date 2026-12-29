@@ -1,0 +1,64 @@
+namespace core
+
+const FIRST_LOOK: i64 = 50
+
+@derive(Copy, Eq, Show)
+pub enum Outlook { Unknown, Fine, Short(i64), Out }
+
+pub fn Window.outlook(w: Window, now: i64) -> Outlook {
+    let length = w.span.seconds()
+    if length == 0 || w.resets_at <= now { return .Unknown }
+    if w.used >= 100.0 { return .Out }
+    if w.used <= 0.0 { return .Fine }
+    let elapsed = length - (w.resets_at - now)
+    if elapsed < length / FIRST_LOOK { return .Unknown }
+    let ends = now + ((100.0 - w.used) * elapsed.to_f64() / w.used).to_i64()
+    if ends < w.resets_at { .Short(ends) } else { .Fine }
+}
+
+priv fn Outlook.weight(o: Outlook) -> i64 {
+    match o { .Unknown => 0, .Fine => 1, .Short(_) => 2, .Out => 3 }
+}
+
+pub fn worse(a: Window, b: Window, now: i64) -> bool {
+    let x = a.outlook(now)
+    let y = b.outlook(now)
+    if x.weight() != y.weight() { return x.weight() > y.weight() }
+    match x {
+        .Short(first) => if y is .Short(second) { first < second } else { false }
+        .Out => a.resets_at > b.resets_at
+        _ => a.used > b.used
+    }
+}
+
+pub fn Reading.tightest_window(r: Reading, now: i64) -> Option<Window> {
+    if r.count == 0 { return .None }
+    let top = r.windows[0]
+    for i in 1..r.count { if worse(r.windows[i], top, now) { top = r.windows[i] } }
+    .Some(top)
+}
+
+priv fn moment(at: i64, now: i64, zone: i64) -> str {
+    if at - now < DAY { return "in ${time_left(at - now)}" }
+    if at - now < 7 * DAY { return "${weekday(at, zone)} ${clock(at, zone)}" }
+    day_name(at, zone)
+}
+
+pub fn forecast_short(w: Window, now: i64, zone: i64) -> str {
+    match w.outlook(now) {
+        .Unknown => "Too early to tell"
+        .Fine => "On track"
+        .Short(at) => "Runs out ${moment(at, now, zone)}"
+        .Out => "Back ${moment(w.resets_at, now, zone)}"
+    }
+}
+
+pub fn forecast(name: str, w: Window, now: i64, zone: i64) -> (str, str) {
+    let limit = match w.span { .FiveHour => "5h session", .Weekly => "weekly limit", .Monthly => "monthly limit", .Other => "limit" }
+    match w.outlook(now) {
+        .Unknown => ("Too early to tell", "Use $name a little more to see if it will last.")
+        .Fine => ("You’re on track", "$name should last until it resets ${moment(w.resets_at, now, zone)}.")
+        .Short(at) => ("$name runs out ${moment(at, now, zone)}", "At this speed your $limit ends ${time_left(w.resets_at - at)} early.")
+        .Out => ("$name is full", "Your $limit is back ${moment(w.resets_at, now, zone)}.")
+    }
+}

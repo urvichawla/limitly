@@ -37,6 +37,23 @@ pub fn day_name(at: i64, zone: i64) -> str {
     "${weekday(at, zone)}, ${MONTHS[month.to_u64()]} $day"
 }
 
+pub fn weekday_of(day: i64) -> str { weekday(day * DAY, 0) }
+
+pub fn long_weekday(day: i64) -> str {
+    match weekday_of(day) {
+        "Tue" => "Tuesday"
+        "Wed" => "Wednesday"
+        "Thu" => "Thursday"
+        "Sat" => "Saturday"
+        short => "${short}day"
+    }
+}
+
+pub fn short_date(day: i64) -> str {
+    let full = day_name(day * DAY, 0)
+    full[5..full.len()].clone()
+}
+
 pub fn clock(at: i64, zone: i64) -> str {
     let minutes = (at + zone) % DAY / MINUTE
     let hour = minutes / 60
@@ -88,18 +105,6 @@ pub fn about_left(seconds: i64) -> str {
     if seconds < HOUR { return "~${seconds / MINUTE}m" }
     if seconds < 2 * DAY { return "~${(seconds + HOUR / 2) / HOUR}h" }
     "~${(seconds + DAY / 2) / DAY}d"
-}
-
-pub fn alert_words(w: Window, now: i64, zone: i64) -> (str, str) {
-    let (reset, at) = reset_words(w, now, zone)
-    if w.left(now) == 0 { return ("You’ve hit your limit.", "$reset $at.") }
-    let use_left = w.seconds_of_use(now)
-    let place = if w.span is .FiveHour { "in this session" } else { "at this pace" }
-    let second = if use_left < w.resets_at - now {
-        let amount = if use_left < HOUR { "~${std.num.max(1, use_left / MINUTE)} min" } else { about_left(use_left) }
-        "$amount left $place."
-    } else { "$reset $at." }
-    ("You’re almost at your limit!", second)
 }
 
 pub fn title(t: Tool, r: Reading) -> str {

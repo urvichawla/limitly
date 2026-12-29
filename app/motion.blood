@@ -41,6 +41,7 @@ pub struct Motion {
     last: i64 = 0
     turned: i64 = 0
     pop: Spring
+    modal: Spring
 }
 
 priv fn motion_cell(me: Obj) -> std.ffi.MutPtr<Motion> needs { Mac, std.Unsafe } {
@@ -68,6 +69,7 @@ pub fn start_motion(me: Obj) needs { Mac, std.Unsafe } {
         intro: still
         slide: Spring { at: 1.0, goal: 1.0 }
         pop: Spring { at: 1.0, goal: 1.0 }
+        modal: Spring { at: 1.0, goal: 1.0 }
     })
 }
 
@@ -111,6 +113,13 @@ pub fn pop_open(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
     m.pop = Spring { goal: 1.0 }
     keep(me, m)
     Mac.set_alpha(state(me).popover, if is_calm() { 1.0 } else { 0.0 })
+    wake(me)
+}
+
+pub fn rise_modal(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let m = motion(me)
+    m.modal = Spring { goal: 1.0 }
+    keep(me, m)
     wake(me)
 }
 
@@ -164,6 +173,7 @@ priv fn move_all(mut m: Motion, dt: f64, calm: bool) -> bool {
         m.intro.at = m.intro.goal
         m.slide.at = m.slide.goal
         m.pop.at = m.pop.goal
+        m.modal.at = m.modal.goal
         m.pop.speed = 0.0
         m.slide.speed = 0.0
     }
@@ -172,7 +182,8 @@ priv fn move_all(mut m: Motion, dt: f64, calm: bool) -> bool {
     m.intro.step(dt)
     m.slide.step(dt * 0.9)
     m.pop.step(dt * 1.6)
-    busy || !m.nav.done() || !m.side.done() || !m.intro.done() || !m.slide.done() || !m.pop.done()
+    m.modal.step(dt * 1.4)
+    busy || !m.nav.done() || !m.side.done() || !m.intro.done() || !m.slide.done() || !m.pop.done() || !m.modal.done()
 }
 
 @c_fn("limitly_frame")
@@ -215,7 +226,8 @@ pub fn on_frame(me: Obj, _cmd: Obj, _timer: Obj) {
 }
 
 priv fn place_notice(window: Obj, slide: f64) needs { Mac } {
-    let at = notice_spot()
+    let f = Mac.frame(window)
+    let at = notice_spot(Size { w: f.w, h: f.h })
     Mac.move_window(window, Point { x: at.x + SLIDE * slide, y: at.y })
     Mac.set_alpha(window, std.num.clamp(1.0 - slide, 0.0, 1.0))
 }

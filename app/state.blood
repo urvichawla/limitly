@@ -18,6 +18,11 @@ pub struct State {
     noticed: u64 = 0
     noticed_window: core.Window = core.BLANK
     notice_ends: i64 = 0
+    news: News = .Low
+    zone: i64 = 0
+    modal: Modal = .None
+    shared: Shared = .Nothing
+    shortcut: bool = false
     closed_at: i64 = 0
     refreshed_at: i64 = 0
 }

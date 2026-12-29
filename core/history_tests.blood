@@ -1,0 +1,71 @@
+namespace core
+
+const START: i64 = 1_800_000_000
+
+priv fn weekly(used: f64, resets_at: i64) -> Reading {
+    let r = Reading.of(.Ready, START)
+    r.push(Window { span: .FiveHour, used: 90.0, resets_at: START + 100 })
+    r.push(Window { span: .Weekly, used, resets_at })
+    r
+}
+
+test "history adds up each day and starts fresh after a reset" {
+    let h = History {}
+    let ends = START + 300_000
+    assert h.record(0, weekly(10.0, ends), 100)
+    assert h.is_empty()
+    assert h.record(0, weekly(14.0, ends), 100)
+    assert h.on_day(0, 0) == 4.0
+    assert !h.record(0, weekly(14.0, ends), 100)
+    assert h.record(0, weekly(20.0, ends), 101)
+    assert h.on_day(0, 0) == 6.0
+    assert h.on_day(0, 1) == 4.0
+    assert h.record(0, weekly(3.0, ends + 604_800), 102)
+    assert h.on_day(0, 0) == 3.0
+    assert h.total(0, 7) == 13.0
+    assert h.busiest(7) == Option.Some(101i64)
+    h.roll(140)
+    assert h.is_empty()
+}
+
+test "history survives a restart"() {
+    let h = History {}
+    let _ = h.record(1, weekly(10.0, START), 200)
+    let _ = h.record(1, weekly(12.5, START), 200)
+    let _ = h.record(1, weekly(20.0, START), 203)
+    let back = decode_history(h.encode())?
+    assert back.on_day(1, 0) == 7.5
+    assert back.on_day(1, 3) == 2.5
+    assert !back.record(1, weekly(20.0, START), 203)
+    assert !back.seen[0]
+    assert decode_history("{}")?.is_empty()
+}
+
+test "a failed read never counts as use" {
+    let h = History {}
+    let _ = h.record(0, weekly(10.0, START), 5)
+    assert !h.record(0, Reading { status: .Unreachable, ..weekly(50.0, START) }, 5)
+    assert h.is_empty()
+}
+
+test "the forecast says when a limit runs out" {
+    let half = Window { span: .FiveHour, used: 75.0, resets_at: START + 9_000 }
+    assert half.outlook(START) == Outlook.Short(START + 3_000)
+    assert Window { used: 40.0, ..half }.outlook(START) == Outlook.Fine
+    assert Window { used: 100.0, ..half }.outlook(START) == Outlook.Out
+    assert Window { resets_at: START + 17_900, ..half }.outlook(START) == Outlook.Unknown
+    assert half.outlook(START + 9_000) == Outlook.Unknown
+    assert Window { span: .Other, ..half }.outlook(START) == Outlook.Unknown
+    let (first, second) = forecast("Claude", half, START, 0)
+    assert first == "Claude runs out in 50m"
+    assert second == "At this speed your 5h session ends 1h 40m early."
+    assert forecast_short(Window { used: 40.0, ..half }, START, 0) == "On track"
+}
+
+test "the most urgent limit comes first" {
+    let r = Reading.of(.Ready, START)
+    r.push(Window { span: .Weekly, used: 90.0, resets_at: START + 6_000 })
+    r.push(Window { span: .FiveHour, used: 75.0, resets_at: START + 9_000 })
+    let .Some(w) = r.tightest_window(START) else { assert false; return }
+    assert w.span is .FiveHour
+}

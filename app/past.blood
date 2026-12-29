@@ -1,0 +1,123 @@
+namespace app
+
+pub const DAYS: str = "historyDays"
+const CHART_TALL: f64 = 206.0
+const PLOT: f64 = 70.0
+
+priv fn past_cell(me: Obj) -> std.ffi.MutPtr<core.History> needs { Mac, std.Unsafe } {
+    std.ffi.MutPtr.from_raw<core.History>(Mac.room(me) + std.mem.size_of<State>() + std.mem.size_of<Motion>())
+}
+
+pub fn past(me: Obj) -> core.History needs { Mac, std.Unsafe, std.sys.Clock } {
+    let h = past_cell(me).read()
+    h.roll(core.local_day(now(), zone()))
+    h
+}
+
+pub fn load_past(me: Obj) needs { Mac, std.Unsafe, std.sys.Env, std.sys.Fs } { past_cell(me).write(core.read_history(home())) }
+
+pub fn note_use(me: Obj, index: u64, r: core.Reading) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let h = past_cell(me).read()
+    let changed = h.record(index, r, core.local_day(now(), zone()))
+    past_cell(me).write(h)
+    if changed { core.write_history(home(), h) }
+}
+
+pub fn history_days() -> u64 needs { Mac } { if number(DAYS) == 30 { 30 } else { 7 } }
+
+pub fn points(x: f64) -> str {
+    if x > 0.0 && x < 1.0 { return "<1%" }
+    "${(x + 0.5).to_u64()}%"
+}
+
+priv fn chart_box(g: Grid) -> Rect { Rect { x: g.left, y: g.h - CHART_TALL - 22.0, w: g.wide, h: CHART_TALL } }
+priv fn days_box(b: Rect, i: f64) -> Rect { Rect { x: b.x + b.w - 296.0 + 66.0 * i, y: b.y + 14.0, w: 66.0, h: 28.0 } }
+priv fn share_box(b: Rect) -> Rect { Rect { x: b.x + b.w - 148.0, y: b.y + 14.0, w: 130.0, h: 28.0 } }
+
+pub fn chart_top(g: Grid) -> f64 { chart_box(g).y }
+
+pub fn lay_out_past(view: Obj, me: Obj, g: Grid) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let b = chart_box(g)
+    hot(view, me, SHOW_WEEK, days_box(b, 0.0), "Last 7 days")
+    hot(view, me, SHOW_MONTH, days_box(b, 1.0), "Last 30 days")
+    if !past(me).is_empty() { hot(view, me, SHARE, share_box(b), "Share my week") }
+}
+
+pub fn draw_bars_of(h: core.History, tool: u64, days: u64, r: Rect, most: f64, look: Look, today: Obj) needs { Mac } {
+    let step = r.w / days.to_f64()
+    let wide = std.num.min(24.0, step * if days > 7 { 0.62 } else { 0.5 })
+    for i in 0..days {
+        let ago = days - 1 - i
+        let n = h.on_day(tool, ago)
+        let x = r.x + step * i.to_f64() + (step - wide) / 2.0
+        if n <= 0.0 {
+            fill(box(Rect { x, y: r.y + r.h - 2.0, w: wide, h: 2.0 }, 1.0), ink(look.track))
+            continue
+        }
+        let tall = std.num.max(4.0, r.h * n / most)
+        let round = std.num.min(4.0, std.num.min(wide, tall) / 2.0)
+        let color = if ago == 0 { today } else { ink(if look.dark { 0x8c8c8c } else { 0x9b9b9b }) }
+        fill(box(Rect { x, y: r.y + r.h - tall, w: wide, h: tall }, round), color)
+        if tall > 8.0 { fill(box(Rect { x, y: r.y + r.h - 4.0, w: wide, h: 4.0 }, 0.0), color) }
+    }
+}
+
+pub fn highest(h: core.History, days: u64) -> f64 {
+    let most = 5.0
+    for tool in 0..3 { for ago in 0..days { most = std.num.max(most, h.on_day(tool, ago)) } }
+    most
+}
+
+pub fn draw_past(me: Obj, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let h = past(me)
+    let b = chart_box(g)
+    let days = history_days()
+    card(b, 14.0, look)
+    symbol("calendar", b.x + 34.0, b.y + 28.0, 18.0, MEDIUM, look.title)
+    say("History", b.x + 62.0, b.y + 28.0, Type { size: 17.0, weight: SEMIBOLD, color: look.title })
+    say("Share of your limit used each day", b.x + 134.0, b.y + 29.0, Type { size: 13.0, weight: REGULAR, color: look.soft })
+    let first = days_box(b, 0.0)
+    fill(box(Rect { x: first.x, y: first.y, w: 132.0, h: 28.0 }, 9.0), ink(if look.dark { look.track } else { 0xededed }))
+    let pick = if days == 7 { 0.0 } else { 1.0 }
+    fill(box(days_box(b, pick), 9.0), ink(look.title))
+    for i in 0..2 {
+        let r = days_box(b, i.to_f64())
+        say_middle(if i == 0 { "7 days" } else { "30 days" }, r.x + 33.0, r.y + 14.0, Type { size: 12.5, weight: MEDIUM, color: if i.to_f64() == pick { look.page } else { look.title } })
+    }
+    if h.is_empty() {
+        say_middle("Your history starts today. Each day fills in as you use your tools.", b.x + b.w / 2.0, b.y + 120.0, Type { size: BODY, weight: REGULAR, color: look.soft })
+        return
+    }
+    let s = share_box(b)
+    card(s, 14.0, look)
+    symbol("square.and.arrow.up", s.x + 18.0, s.y + 13.0, 12.5, MEDIUM, look.title)
+    say("Share my week", s.x + 32.0, s.y + 14.0, Type { size: 12.5, weight: MEDIUM, color: look.title })
+    let tools = shown_tools()
+    let most = highest(h, days)
+    let step = (b.w - 16.0) / std.num.max(tools.count, 1).to_f64()
+    for i in 0..tools.count {
+        let index = tools.at[i]
+        let x = b.x + 20.0 + step * i.to_f64()
+        let wide = step - 24.0
+        logo(core.TOOLS[index], x + 9.0, b.y + 69.0, 17.0, look)
+        say(core.TOOLS[index].name(), x + 25.0, b.y + 69.0, Type { size: 13.0, weight: MEDIUM, color: look.title })
+        say_right(if days > 7 { "${points(h.total(index, days) / days.to_f64())} a day" } else { points(h.total(index, days)) }, x + wide, b.y + 69.0, Type { size: 14.0, weight: SEMIBOLD, color: look.title })
+        let plot = Rect { x, y: b.y + 90.0, w: wide, h: PLOT }
+        draw_bars_of(h, index, days, Rect { y: plot.y + PLOT * (1.0 - m.intro.at), h: std.num.max(1.0, PLOT * m.intro.at), ..plot }, most, look, ink(look.title))
+        rule(x, plot.y + PLOT + 1.0, wide, 1.0, look)
+        draw_day_names(h.today, days, plot, look)
+        if i > 0 { rule(x - 12.0, b.y + 60.0, 1.0, 128.0, look) }
+    }
+}
+
+pub fn draw_day_names(today: i64, days: u64, plot: Rect, look: Look) needs { Mac, std.Unsafe } {
+    let type = Type { size: 11.0, weight: REGULAR, color: look.soft }
+    let y = plot.y + plot.h + 13.0
+    if days > 7 {
+        say(core.short_date(today - days.to_i64() + 1), plot.x, y, type)
+        say_right("Today", plot.x + plot.w, y, type)
+        return
+    }
+    let step = plot.w / 7.0
+    for i in 0..7 { say_middle(core.weekday_of(today - 6 + i.to_i64()), plot.x + step * (i.to_f64() + 0.5), y, type) }
+}

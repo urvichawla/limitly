@@ -108,7 +108,7 @@ priv fn body_path(w: f64, h: f64, arrow: f64) -> Obj needs { Mac } {
 
 priv fn health_words(s: State, at: i64) -> str needs { Mac } {
     match health(s, at) {
-        .Live => "All good"
+        .Live => if most_urgent(s, at) is .Some(u) { let short = core.forecast_short(u.window, at, zone()); if u.window.outlook(at) is .Fine | .Unknown { short } else { "${core.TOOLS[u.index].name()}: $short" } } else { "All good" }
         .Old(when) => "Updated ${core.time_ago(at - when)}"
         .Trouble(index) => "${core.TOOLS[index].name()} needs a look"
         .Empty => "No data yet"

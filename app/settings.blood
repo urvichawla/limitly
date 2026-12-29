@@ -164,10 +164,11 @@ priv fn draw_tools(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Un
     }
 }
 
-priv fn draw_prefer(m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
+priv fn draw_prefer(ready: bool, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
     let x = g.left + RIGHT_CARD
     card(Rect { x, y: TOP_ROW, w: right_wide(g), h: TOP_TALL }, 14.0, look)
     heading(x, TOP_ROW + 28.0, "slider.horizontal.3", "General Preferences", "", look)
+    if ready { say_right("Open from anywhere  $SHORTCUT", x + right_wide(g) - 18.0, TOP_ROW + 28.0, Type { size: SMALL, weight: REGULAR, color: look.soft }) }
     rule(x + 18.0, TOP_ROW + 50.0, right_wide(g) - 36.0, 1.0, look)
     let tools = core.TOOLS.len()
     for i in tools..LOGIN {
@@ -243,7 +244,7 @@ pub fn draw_settings(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.
     draw_tools(s, m, g, look)
     leave()
     enter(m, 1, 0.0, 16.0)
-    draw_prefer(m, g, look)
+    draw_prefer(s.shortcut, m, g, look)
     leave()
     enter(m, 2, 0.0, 16.0)
     draw_faces(g, look)

@@ -1,0 +1,27 @@
+namespace app
+
+const KEY_L: u32 = 37
+const CONTROL_OPTION: u32 = 0x1800
+const HOTKEY_NAME: u64 = 0x14c696d74
+const KEYBOARD: u32 = 0x6b657962
+const PRESSED: u32 = 5
+pub const SHORTCUT: str = "⌃⌥L"
+
+@c_fn("limitly_hotkey")
+pub fn on_hotkey(_next: u64, _event: u64, me: Obj) -> i32 {
+    on_toggle(me, me, .None)
+    0
+}
+
+pub fn listen_for_shortcut(me: Obj) -> bool needs { Mac, std.Unsafe } {
+    let kind = Mac.calloc(1, 8)
+    std.ffi.MutPtr.from_raw<u32>(kind).write(KEYBOARD)
+    std.ffi.MutPtr.from_raw<u32>(kind + 4).write(PRESSED)
+    let target = Mac.event_target()
+    let handler: u64 = 0
+    let key: u64 = 0
+    let one = Mac.on_events(target, Mac.at_hotkey(), 1, kind, me, mut handler)
+    let two = Mac.hot_key(KEY_L, CONTROL_OPTION, HOTKEY_NAME, target, 0, mut key)
+    Mac.free(kind)
+    one == 0 && two == 0
+}
