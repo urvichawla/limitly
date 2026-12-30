@@ -21,6 +21,8 @@ pub struct State {
     news: News = .Low
     zone: i64 = 0
     modal: Modal = .None
+    update: core.Update = .Idle
+    looking: bool = false
     drop: Drop = .None
     drop_in: Kind = .Dashboard
     shared: Shared = .Nothing
@@ -61,6 +63,7 @@ pub const SHOW_PERCENT: str = "showPercent"
 pub const LIMIT_ALERTS: str = "limitAlerts"
 pub const SHOW_WIDGET: str = "showWidget"
 pub const RANGE: str = "range"
+pub const UPDATES_AT_LAUNCH: str = "updatesAtLaunch"
 pub const EVERY: str = "refreshMinutes"
 pub const WELCOMED: str = "welcomed"
 pub const LEVEL: str = "alertAt"

@@ -199,6 +199,7 @@ priv fn hover_round(kind: Kind, tag: i64) -> f64 {
     if tag >= SET_PLAN && tag < ADD_TOOL { return 11.0 }
     if tag == OPEN_CONSOLE || tag >= COPY_STEP && tag < SET_PLAN { return 10.0 }
     if tag == PICK_LEVEL || tag == PICK_PLAN { return 13.0 }
+    if tag == CHECK_UPDATES || tag == GET_UPDATE { return 13.0 }
     if tag == SHARE { return 10.0 }
     if tag >= SHOW_WEEK && tag <= SHOW_MONTH || tag >= SHOW_TOOL && tag < SEE_DAY { return 8.0 }
     if tag == GO_LIMITS || tag >= VISIT_CODE && tag <= VISIT_X { return 11.0 }

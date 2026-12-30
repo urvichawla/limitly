@@ -41,6 +41,8 @@ pub shareable extern service Mac {
     @c_symbol("limitly_tap") fn at_tap() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("limitly_escape") fn at_escape() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
     @c_symbol("limitly_reopen") fn at_reopen() -> std.ffi.CFn<fn(Obj, Obj, Obj, bool) -> bool>
+    @c_symbol("limitly_look") fn at_look() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("limitly_looked") fn at_looked() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("limitly_fetch") fn at_fetch() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("limitly_fetched") fn at_fetched() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("limitly_draw") fn at_draw() -> std.ffi.CFn<fn(Obj, Obj, Rect) -> ()>

@@ -32,7 +32,7 @@ priv fn size(x: f64) -> f64 { if x < 0.0 { 0.0 - x } else { x } }
 pub struct Motion {
     bars: [Spring; 5]
     rings: [Spring; 5]
-    knobs: [Spring; 9]
+    knobs: [Spring; 10]
     nav: Spring
     side: Spring
     intro: Spring
@@ -62,7 +62,7 @@ pub fn start_motion(me: Obj) needs { Mac, std.Unsafe } {
     keep(me, Motion {
         bars: [still; 5]
         rings: [still; 5]
-        knobs: [still; 9]
+        knobs: [still; 10]
         nav: still
         side: still
         intro: still
@@ -80,7 +80,7 @@ pub fn aim(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
         m.bars[i].goal = used
         m.rings[i].goal = used
     }
-    if s.page is .Settings || s.quick {
+    if s.page is .Settings | .About || s.quick {
         for i in 0..SWITCH_COUNT { m.knobs[i].goal = if switch_on(i) { 1.0 } else { 0.0 } }
     }
     m.side.goal = badge_side().to_f64()

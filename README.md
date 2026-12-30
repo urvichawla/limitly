@@ -68,6 +68,7 @@ Good to know:
 
 - It never reads your Claude, Codex or GitHub login, your cookies or your chats. It asks their own tools for the numbers.
 - No tracking and no account. Your history is one small file in `~/Library/Application Support/Limitly`.
+- When it opens, it asks GitHub if there's a newer version. Nothing about you or your limits is sent. You can turn this off on the About page.
 - Your API keys stay in the Mac's Keychain. The OpenCode key is only sent to `opencode.ai`, and the OpenRouter key only to `openrouter.ai`.
 - Normally it doesn't change any Claude files. If it can't read `/usage`, it offers Claude Code's [status line](https://code.claude.com/docs/en/statusline) as a backup. Only if you click **Connect** does it add a `statusLine` entry to `~/.claude/settings.json`, and it saves a copy of the old file first. Turn Claude off in Settings and the entry is removed.
 

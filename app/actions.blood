@@ -28,6 +28,8 @@ pub const VISIT_CODE: i64 = 102
 pub const VISIT_DOCS: i64 = 103
 pub const VISIT_X: i64 = 104
 pub const VISIT_REPO: i64 = 105
+pub const CHECK_UPDATES: i64 = 106
+pub const GET_UPDATE: i64 = 107
 pub const MODAL_YES: i64 = 110
 pub const MODAL_NO: i64 = 111
 pub const COPY_CARD: i64 = 112
@@ -52,12 +54,13 @@ pub const DROP_PICK: i64 = 221
 const CODE: str = "https://github.com/urvichawla/limitly"
 const NEWS: str = "https://x.com/UrviChawla20279"
 
-pub const SWITCH_COUNT: u64 = 9
+pub const SWITCH_COUNT: u64 = 10
 const LEFT_DOWN: u64 = 1
 const RIGHT_DOWN: u64 = 3
 const CONTROL: u64 = 262_144
 const COMMAND: u64 = 1_048_576
 pub const LOGIN: u64 = 8
+pub const UPDATES: u64 = 9
 pub const ALERTS: u64 = 5
 pub const PERCENT: u64 = 6
 pub const WIDGET: u64 = 7
@@ -70,6 +73,7 @@ pub fn switch_name(i: u64) -> str {
         ALERTS => "Limit Alerts"
         PERCENT => "Percentage in Menu Bar"
         WIDGET => "Floating Widget"
+        UPDATES => "Check at launch"
         _ => "Open at Login"
     }
 }
@@ -102,6 +106,7 @@ pub fn switch_on(i: u64) -> bool needs { Mac } {
         ALERTS => setting(LIMIT_ALERTS) != .Off
         PERCENT => setting(SHOW_PERCENT) != .Off
         WIDGET => setting(SHOW_WIDGET) == .On
+        UPDATES => setting(UPDATES_AT_LAUNCH) != .Off
         _ => Mac.login_status(login_service()) == ENABLED
     }
 }
@@ -129,6 +134,7 @@ priv fn toggle(me: Obj, i: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.
         ALERTS => set_setting(LIMIT_ALERTS, !on)
         PERCENT => set_setting(SHOW_PERCENT, !on)
         WIDGET => set_setting(SHOW_WIDGET, !on)
+        UPDATES => set_setting(UPDATES_AT_LAUNCH, !on)
         _ => toggle_login()
     }
 }
@@ -264,6 +270,8 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
         GO_LIMITS => go(me, .Limits)
         VISIT_CODE | VISIT_REPO => open_site(CODE)
         VISIT_DOCS => open_guide()
+        CHECK_UPDATES => check_updates(me, true)
+        GET_UPDATE => open_site("$CODE/releases/latest")
         MODAL_YES => answer_modal(me)
         MODAL_NO => close_modal(me)
         OPEN_CONSOLE => open_console(me)

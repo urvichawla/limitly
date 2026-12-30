@@ -1,6 +1,6 @@
 namespace core
 
-const HELLO: str = "{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"limitly\",\"title\":\"Limitly\",\"version\":\"0.2.1\"}}}\n"
+priv fn hello() -> str { "{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"limitly\",\"title\":\"Limitly\",\"version\":\"$VERSION\"}}}\n" }
 const ASK: str = "{\"method\":\"initialized\"}\n{\"id\":1,\"method\":\"account/rateLimits/read\"}\n"
 const MAX_REPLY: u64 = 4_194_304
 
@@ -67,7 +67,7 @@ pub fn fetch_codex(home: str, program: str, now: i64) -> Reading needs { std.sys
     let child = try { std.sys.spawn_io(command, options)? } catch { std.sys.IoError { .. } => return Reading.of(.Unreachable, now) }
     let reading = try {
         let seen = std.bytes.Bytes.new()
-        child.write_all(HELLO)?
+        child.write_all(hello())?
         let _ = reply_to(mut child, mut seen, 0)?
         child.write_all(ASK)?
         decode_codex(reply_to(mut child, mut seen, 1)?, now)?

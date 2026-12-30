@@ -1,0 +1,47 @@
+namespace core
+
+pub const VERSION: str = "0.2.2"
+const FEED: str = "https://api.github.com/repos/urvichawla/limitly/releases/latest"
+
+@derive(Copy, Eq, Show)
+pub struct Version { major: u64, minor: u64, patch: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Update { Idle, Checking, Current, Failed, Found(Version) }
+
+pub fn Version.name(v: Version) -> str { "${v.major}.${v.minor}.${v.patch}" }
+
+pub fn parse_version(t: str) -> Option<Version> {
+    let plain = if t.starts_with("v") { t[1..t.len()].clone() } else { t.clone() }
+    let parts = plain.split(".")
+    if parts.len() != 3 { return .None }
+    try {
+        .Some(Version { major: std.num.parse_u64(parts[0])?, minor: std.num.parse_u64(parts[1])?, patch: std.num.parse_u64(parts[2])? })
+    } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+pub fn Version.is_after(a: Version, b: Version) -> bool {
+    if a.major != b.major { return a.major > b.major }
+    if a.minor != b.minor { return a.minor > b.minor }
+    a.patch > b.patch
+}
+
+pub fn read_release(body: str, mine: str) -> Update {
+    try {
+        let tag = std.json.Cursor.new(body).opt_str("tag_name")? ?? ""
+        let .Some(newest) = parse_version(tag) else { return .Failed }
+        let .Some(now) = parse_version(mine) else { return .Failed }
+        if newest.is_after(now) { .Found(newest) } else { .Current }
+    } catch { std.json.Bad { .. } => .Failed }
+}
+
+pub fn look_for_update(home: str, patient: bool) -> Update needs { std.sys.Fs, std.sys.Process } {
+    let args: Vec<str> = ["-q", "--silent", "--fail", "--proto", "=https", "--max-time", "15", "--max-filesize", "262144", "--user-agent", "Limitly"]
+    if patient { for a in ["--retry", "4", "--retry-delay", "15", "--retry-all-errors"] { args.push(a.clone()) } }
+    args.push(FEED.clone())
+    try {
+        let page = run_program(home, "/usr/bin/curl", [], args, if patient { 150 } else { 20 })?
+        if page.code != 0 { return .Failed }
+        read_release(page.text, VERSION)
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } => .Failed }
+}

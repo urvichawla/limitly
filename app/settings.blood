@@ -47,7 +47,7 @@ priv fn small_box(b: Rect) -> Rect { Rect { x: b.x + b.w - 59.0 - 80.0, y: b.y +
 priv fn shows_plan() -> bool needs { Mac } { is_on(.Copilot) && number(COPILOT_PLAN) > 0 }
 priv fn every_box(g: Grid) -> Rect {
     let b = prefer_line(g, 3)
-    Rect { x: b.x + b.w - 98.0, y: b.y + b.h / 2.0 - 15.0, w: 80.0, h: 30.0 }
+    Rect { x: b.x + b.w - 106.0, y: b.y + b.h / 2.0 - 15.0, w: 88.0, h: 30.0 }
 }
 priv fn theme_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + 18.0 + tile_step(g) * i.to_f64(), y: TILE_TOP, w: tile_step(g) - 11.0, h: TILE_TALL } }
 priv fn badge_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + style_card(g) + 17.0 + badge_step(g) * i.to_f64(), y: TILE_TOP, w: badge_step(g) - 10.0, h: TILE_TALL } }

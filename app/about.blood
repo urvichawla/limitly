@@ -13,13 +13,17 @@ const FIRST_FACT: f64 = 99.0
 const FACT_STEP: f64 = 64.5
 const HEART_LINE: u32 = 0xe5482d
 
-priv fn hero_link(g: Grid) -> Rect { Rect { x: g.left + g.wide - 212.0, y: HERO + 37.0, w: 190.0, h: 44.0 } }
+priv fn hero_link(g: Grid) -> Rect { Rect { x: g.left + g.wide - 212.0, y: HERO + 17.0, w: 190.0, h: 44.0 } }
+priv fn update_box(g: Grid) -> Rect { Rect { x: hero_link(g).x - 200.0, y: HERO + 17.0, w: 190.0, h: 44.0 } }
+priv fn launch_line(g: Grid) -> Rect { Rect { x: g.left + g.wide - 200.0, y: HERO + 70.0, w: 184.0, h: 38.0 } }
 priv fn more_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 130.0, y: TOTAL + 19.0, w: 116.0, h: 36.0 } }
 
 priv fn sources(g: Grid) -> f64 { SOURCES + g.extra / 2.0 }
 priv fn privacy(g: Grid) -> f64 { PRIVACY + g.extra / 2.0 }
 
-pub fn lay_out_about(view: Obj, me: Obj, g: Grid) needs { Mac } {
+pub fn lay_out_about(view: Obj, me: Obj, s: State, g: Grid) needs { Mac } {
+    hot(view, me, if s.update is .Found(_) { GET_UPDATE } else { CHECK_UPDATES }, update_box(g), update_words(s.update))
+    hot(view, me, SWITCH + UPDATES.to_i64(), launch_line(g), "Check for updates at launch, ${if switch_on(UPDATES) { "on" } else { "off" }}")
     hot(view, me, VISIT_CODE, hero_link(g), "View on GitHub")
     hot(view, me, VISIT_DOCS, more_box(g), "Learn more about Total Left")
 }
@@ -31,15 +35,26 @@ priv fn two(x: f64, mid: f64, name: str, note: str, look: Look) needs { Mac, std
     say(note, x, mid + 10.5, Type { size: 13.5, weight: REGULAR, color: look.soft })
 }
 
-priv fn draw_hero(m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
+priv fn draw_hero(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
     let x = g.left
     card(Rect { x, y: HERO, w: g.wide, h: HERO_TALL }, 16.0, look)
     let tile = Rect { x: x + 28.0, y: HERO + 18.0, w: 82.0, h: 82.0 }
     fill(box(tile, 19.0), ink(look.title))
     mark(tile.x + 41.0, tile.y + 41.0, 26.0, look.page, if is_calm() { 0.0 } else { -60.0 * (1.0 - m.intro.at) })
     say("Limitly", x + 138.0, HERO + 37.0, Type { size: 26.0, weight: SEMIBOLD, color: look.title })
-    say("Version 0.2.1  •  Open source, MIT license", x + 138.0, HERO + 66.0, Type { size: 14.5, weight: REGULAR, color: look.title })
+    say(version_line(s.update), x + 138.0, HERO + 66.0, Type { size: 14.5, weight: REGULAR, color: look.title })
     say("A lightweight AI usage tracker for macOS.", x + 138.0, HERO + 87.0, Type { size: 14.0, weight: REGULAR, color: look.soft })
+    let u = update_box(g)
+    let line = u.y + 22.0
+    let found = s.update is .Found(_)
+    if found { fill(box(u, 13.0), ink(look.title)) } else { card(u, 13.0, look) }
+    let ink_of = if found { look.page } else { look.title }
+    symbol(update_icon(s.update), u.x + 29.0, line, 14.0, SEMIBOLD, ink_of)
+    say(update_words(s.update), u.x + 48.0, line, Type { size: 14.0, weight: MEDIUM, color: ink_of })
+    let row = launch_line(g)
+    let low = row.y + row.h / 2.0
+    say_right(switch_name(UPDATES), row.x + row.w - 58.0, low, Type { size: 13.5, weight: REGULAR, color: look.soft })
+    knob(row.x + row.w - 46.0, low, std.num.clamp(m.knobs[UPDATES].at, 0.0, 1.0), look)
     let b = hero_link(g)
     let mid = b.y + 22.0
     fill(box(b, 13.0), ink(look.title))
@@ -134,7 +149,7 @@ pub fn draw_about(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Uns
     draw_title(g, "About", "What’s behind the numbers", look)
     symbol("sparkle", g.left + g.wide - 42.0, 80.0, 38.0, REGULAR, look.title)
     enter(m, 0, 0.0, 16.0)
-    draw_hero(m, g, look)
+    draw_hero(s, m, g, look)
     leave()
     enter(m, 1, 0.0, 16.0)
     draw_sources(s, g, look)

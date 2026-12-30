@@ -1,0 +1,68 @@
+namespace app
+
+const QUIET_LOOK: i64 = 17
+
+@derive(Copy)
+struct Look_up { owner: Obj, patient: bool, found: core.Update }
+
+priv fn slot(at: u64) -> std.ffi.MutPtr<Look_up> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Look_up>(at) }
+
+pub fn check_updates(me: Obj, asked: bool) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    if asked { s.update = .Checking }
+    let running = s.looking
+    s.looking = true
+    save(me, s)
+    if running { return }
+    let at = Mac.calloc(1, std.mem.size_of<Look_up>())
+    slot(at).write(Look_up { owner: me, patient: !asked, found: .Failed })
+    Mac.later(Mac.background(QUIET_LOOK, 0), at, Mac.at_look())
+}
+
+@c_fn("limitly_look")
+pub fn on_look(at: u64) {
+    provide { std.Unsafe, Mac, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let pool = Mac.pool_push()
+        let j = slot(at).read()
+        j.found = core.look_for_update(home(), j.patient)
+        slot(at).write(j)
+        Mac.later(main_queue(), at, Mac.at_looked())
+        Mac.pool_pop(pool)
+    }
+}
+
+@c_fn("limitly_looked")
+pub fn on_looked(at: u64) {
+    provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        let j = slot(at).read()
+        Mac.free(at)
+        let s = state(j.owner)
+        s.looking = false
+        if j.found is .Found(_) || s.update is .Checking { s.update = j.found }
+        save(j.owner, s)
+        update_ui(j.owner)
+    }
+}
+
+pub fn update_words(u: core.Update) -> str {
+    match u {
+        .Idle => "Check for updates"
+        .Checking => "Checking…"
+        .Current => "You’re up to date"
+        .Failed => "Couldn’t check"
+        .Found(v) => "Get ${v.name()}"
+    }
+}
+
+pub fn update_icon(u: core.Update) -> str {
+    match u {
+        .Current => "checkmark"
+        .Found(_) => "arrow.down"
+        .Failed => "exclamationmark"
+        _ => "arrow.clockwise"
+    }
+}
+
+pub fn version_line(u: core.Update) -> str {
+    if u is .Found(v) { "Version ${core.VERSION}  •  ${v.name()} is out" } else { "Version ${core.VERSION}  •  Open source, MIT license" }
+}

@@ -124,7 +124,7 @@ pub fn lay_out_dashboard(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
                 if r.count == 0 && has_offer(t, r.status) { hot(view, me, CONNECT + index.to_i64(), connect_box(limit_card(g, i, tools.count)), "${offer(t, r.status)} ${t.name()}") }
             }
         }
-        .About => lay_out_about(view, me, g)
+        .About => lay_out_about(view, me, s, g)
         .Detail(index) => {
             let t = core.TOOLS[index]
             let r = s.readings[index]

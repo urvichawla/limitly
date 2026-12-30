@@ -270,3 +270,15 @@ test "openrouter: key limits, credits and bad keys"() {
     assert credits.windows[0].span is .Credits
     assert decode_router_credits("", 403, now)?.status is .NoPlan
 }
+
+test "updates: only a newer version counts"() {
+    assert read_release("{\"tag_name\":\"v0.2.10\"}", "0.2.9") == Update.Found(Version { major: 0, minor: 2, patch: 10 })
+    assert read_release("{\"tag_name\":\"v1.0.0\"}", "0.9.9") is .Found(_)
+    assert read_release("{\"tag_name\":\"v0.2.2\"}", "0.2.2") is .Current
+    assert read_release("{\"tag_name\":\"v0.2.1\"}", "0.2.2") is .Current
+    assert read_release("{\"tag_name\":\"v0.3\"}", "0.2.2") is .Failed
+    assert read_release("{\"tag_name\":\"v0.3.0-beta\"}", "0.2.2") is .Failed
+    assert read_release("{\"message\":\"rate limited\"}", "0.2.2") is .Failed
+    assert read_release("", "0.2.2") is .Failed
+    assert parse_version(VERSION) is .Some(_)
+}

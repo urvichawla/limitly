@@ -8,6 +8,7 @@ const HEADER: f64 = 88.0
 const ROW: f64 = 75.0
 const LIMIT: f64 = 38.0
 const THIN: f64 = 6.0
+const NEWER: f64 = 48.0
 const QUICK_HEADER: f64 = 54.0
 const QUICK_ROW: f64 = 40.0
 const CORNER: f64 = 20.0
@@ -22,8 +23,9 @@ priv fn end_of_rows(s: State) -> f64 needs { Mac } {
     let tools = shown_tools()
     let y = TOP + HEADER + if tools.count == 0 { ROW } else { 0.0 }
     for i in 0..tools.count { y = y + tool_tall(s, tools.at[i]) }
-    y + 8.0
+    y + 8.0 + if s.update is .Found(_) { NEWER } else { 0.0 }
 }
+priv fn newer_line(s: State) -> Rect needs { Mac } { Rect { x: 8.0, y: end_of_rows(s) - NEWER + 1.0, w: WIDTH - 16.0, h: NEWER - 4.0 } }
 priv fn quick_line(i: u64) -> Rect needs { Mac } {
     let gap = if i < listed_tools().count { 8.0 } else { 15.0 }
     Rect { x: 6.0, y: TOP + QUICK_HEADER + gap + QUICK_ROW * i.to_f64(), w: QUICK_WIDTH - 12.0, h: QUICK_ROW }
@@ -102,6 +104,7 @@ pub fn lay_out_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
         }
         y = y + tall
     }
+    if s.update is .Found(v) { hot(view, me, GET_UPDATE, newer_line(s), "Limitly ${v.name()} is out, get it") }
 }
 
 priv fn switch_spoken(i: u64) -> str needs { Mac } { "${switch_name(i)}, ${if switch_on(i) { "on" } else { "off" }}" }
@@ -239,6 +242,15 @@ pub fn draw_popover(me: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock 
         if i > 0 { rule(77.0, y + 4.0, w - 101.0, 1.0, look) }
         draw_row(s, tools.at[i], y, look, at)
         y = y + tool_tall(s, tools.at[i])
+    }
+    if s.update is .Found(v) {
+        let b = newer_line(s)
+        let mid = b.y + b.h / 2.0
+        rule(0.0, b.y - 4.0, w, 1.0, look)
+        symbol("arrow.down.circle", 42.0, mid, 19.0, MEDIUM, look.title)
+        say("Limitly ${v.name()} is out", 77.0, mid, Type { size: 14.5, weight: MEDIUM, color: look.title })
+        say_right("Get it", w - 42.0, mid, Type { size: 14.0, weight: MEDIUM, color: look.soft })
+        symbol("chevron.right", w - 29.0, mid, 10.0, SEMIBOLD, look.soft)
     }
     if tools.count == 0 { say("Turn on a tool in Settings", 32.0, TOP + HEADER + ROW / 2.0, Type { size: BODY, weight: REGULAR, color: look.soft }) }
 }

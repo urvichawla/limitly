@@ -73,6 +73,7 @@ priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.
     settle_knobs(me)
     update_ui(me)
     refresh(me)
+    if switch_on(UPDATES) { check_updates(me, false) }
     repeat(me, MINUTE, c"minute:")
     if setting(WELCOMED) == .On { return }
     set_setting(WELCOMED, true)
