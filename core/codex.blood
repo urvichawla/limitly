@@ -1,6 +1,6 @@
 namespace core
 
-const HELLO: str = "{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"limitly\",\"title\":\"Limitly\",\"version\":\"0.2.0\"}}}\n"
+const HELLO: str = "{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"limitly\",\"title\":\"Limitly\",\"version\":\"0.2.1\"}}}\n"
 const ASK: str = "{\"method\":\"initialized\"}\n{\"id\":1,\"method\":\"account/rateLimits/read\"}\n"
 const MAX_REPLY: u64 = 4_194_304
 

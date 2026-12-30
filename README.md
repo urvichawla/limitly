@@ -23,6 +23,8 @@ Usually you find out about a limit when you hit it, halfway through something. L
 
 There's also a small floating widget, a light and a dark look, and three menu bar styles.
 
+<img src="assets/panel.png" width="342" alt="The menu bar panel, with every limit for Claude, Codex and Copilot">
+
 <img src="assets/dashboard.png" width="720" alt="Limitly's Dashboard page, with every limit and a chart of the last 7 days">
 
 <img src="assets/alert.png" width="372" alt="An alert: Claude is almost out, use Codex next">

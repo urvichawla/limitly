@@ -38,7 +38,7 @@ priv fn draw_hero(m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
     fill(box(tile, 19.0), ink(look.title))
     mark(tile.x + 41.0, tile.y + 41.0, 26.0, look.page, if is_calm() { 0.0 } else { -60.0 * (1.0 - m.intro.at) })
     say("Limitly", x + 138.0, HERO + 37.0, Type { size: 26.0, weight: SEMIBOLD, color: look.title })
-    say("Version 0.2.0  •  Open source, MIT license", x + 138.0, HERO + 66.0, Type { size: 14.5, weight: REGULAR, color: look.title })
+    say("Version 0.2.1  •  Open source, MIT license", x + 138.0, HERO + 66.0, Type { size: 14.5, weight: REGULAR, color: look.title })
     say("A lightweight AI usage tracker for macOS.", x + 138.0, HERO + 87.0, Type { size: 14.0, weight: REGULAR, color: look.soft })
     let b = hero_link(g)
     let mid = b.y + 22.0
