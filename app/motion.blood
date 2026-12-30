@@ -40,7 +40,6 @@ pub struct Motion {
     timer: Option<Obj> = .None
     last: i64 = 0
     turned: i64 = 0
-    pop: Spring
     modal: Spring
 }
 
@@ -68,7 +67,6 @@ pub fn start_motion(me: Obj) needs { Mac, std.Unsafe } {
         side: still
         intro: still
         slide: Spring { at: 1.0, goal: 1.0 }
-        pop: Spring { at: 1.0, goal: 1.0 }
         modal: Spring { at: 1.0, goal: 1.0 }
     })
 }
@@ -105,14 +103,6 @@ pub fn turn_page(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
     let m = motion(me)
     m.turned = nanos()
     keep(me, m)
-    wake(me)
-}
-
-pub fn pop_open(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
-    let m = motion(me)
-    m.pop = Spring { goal: 1.0 }
-    keep(me, m)
-    Mac.set_alpha(state(me).popover, if is_calm() { 1.0 } else { 0.0 })
     wake(me)
 }
 
@@ -172,18 +162,15 @@ priv fn move_all(mut m: Motion, dt: f64, calm: bool) -> bool {
         m.side.at = m.side.goal
         m.intro.at = m.intro.goal
         m.slide.at = m.slide.goal
-        m.pop.at = m.pop.goal
         m.modal.at = m.modal.goal
-        m.pop.speed = 0.0
         m.slide.speed = 0.0
     }
     m.nav.step(dt * 1.3)
     m.side.step(dt * 1.3)
     m.intro.step(dt)
     m.slide.step(dt * 0.9)
-    m.pop.step(dt * 1.6)
     m.modal.step(dt * 1.4)
-    busy || !m.nav.done() || !m.side.done() || !m.intro.done() || !m.slide.done() || !m.pop.done() || !m.modal.done()
+    busy || !m.nav.done() || !m.side.done() || !m.intro.done() || !m.slide.done() || !m.modal.done()
 }
 
 @c_fn("limitly_frame")
@@ -198,7 +185,6 @@ pub fn on_frame(me: Obj, _cmd: Obj, _timer: Obj) {
         m.last = t
         let busy = move_all(mut m, dt, calm)
         place_notice(s.notice, m.slide.at)
-        Mac.set_alpha(s.popover, std.num.clamp(m.pop.at, 0.0, 1.0))
         if m.slide.done() && m.slide.goal == 1.0 && Mac.is_visible(s.notice) { Mac.close(s.notice, .None) }
         let open = Mac.is_visible(s.popover)
         let dash = if s.dashboard is .Some(w) { Mac.is_visible(w) } else { false }

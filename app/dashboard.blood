@@ -61,7 +61,7 @@ pub fn range_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 170.0, y: 52.0, 
 priv fn add_place(g: Grid) -> Rect { Rect { x: g.left + g.wide - 98.0, y: 56.0, w: 98.0, h: 32.0 } }
 priv fn row_box(g: Grid, top: f64, i: u64) -> Rect { Rect { x: g.left, y: top + (g.row + GAP_ROWS) * i.to_f64(), w: g.wide, h: g.row } }
 priv fn offer_box(b: Rect) -> Rect { Rect { x: b.x + b.w - 108.0, y: b.y + b.h / 2.0 - 15.0, w: 88.0, h: 30.0 } }
-priv fn refresh_box(g: Grid) -> Rect { Rect { x: 128.0, y: g.h - 108.0, w: 36.0, h: 36.0 } }
+priv fn refresh_box(g: Grid) -> Rect { Rect { x: SIDE - 58.0, y: g.h - 108.0, w: 32.0, h: 32.0 } }
 priv fn nav_box(spot: f64) -> Rect { Rect { x: 17.0, y: NAV_TOP + NAV_STEP * spot, w: SIDE - 34.0, h: 43.0 } }
 
 pub fn nav_spot(page: Page) -> f64 {
@@ -76,6 +76,7 @@ pub fn nav_spot(page: Page) -> f64 {
 @c_fn("limitly_resized")
 pub fn on_resized(me: Obj, _cmd: Obj, _note: Obj) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live } {
+        close_drop(me)
         if state(me).dashboard is .Some(w) { keep_shape(w) }
         lay_out_dashboard(me)
         show_widget(me)
@@ -125,15 +126,17 @@ pub fn lay_out_dashboard(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
         }
         .About => lay_out_about(view, me, g)
         .Detail(index) => {
-            hot(view, me, GO_BACK, Rect { x: g.left - 8.0, y: 52.0, w: 230.0, h: 38.0 }, "Back")
             let t = core.TOOLS[index]
             let r = s.readings[index]
+            let name = text_width(core.title(t, r), Type { size: TITLE, weight: BOLD, color: 0 })
+            hot(view, me, GO_BACK, Rect { x: g.left - 9.0, y: 49.0, w: name + 47.0, h: 40.0 }, "Back")
             if r.count == 0 && has_offer(t, r.status) {
                 hot(view, me, CONNECT + index.to_i64(), offer_box(row_box(g, STATS, 0)), "${offer(t, r.status)} ${t.name()}")
             }
         }
     }
     if !(s.modal is .None) { lay_out_modal(view, me, s, g) }
+    if !(s.drop is .None) && s.drop_in is .Dashboard { lay_out_drop(view, me, s.drop) }
     Mac.redraw(view, true)
 }
 
@@ -168,7 +171,7 @@ priv fn draw_side(s: State, m: Motion, g: Grid, look: Look, at: i64) needs { Mac
     say(if last > 0 { "Last updated:" } else { "Nothing to" }, 28.5, top + 43.0, small)
     say(if last > 0 { core.time_ago(at - last) } else { "show so far" }, 28.5, top + 58.0, small)
     let r = refresh_box(g)
-    symbol("arrow.clockwise", r.x + 18.0, r.y + 18.0, 16.0, MEDIUM, look.title)
+    symbol("arrow.clockwise", r.x + 16.0, r.y + 15.5, 16.0, MEDIUM, look.title)
 }
 
 pub fn draw_title(g: Grid, title: str, line: str, look: Look) needs { Mac, std.Unsafe } {

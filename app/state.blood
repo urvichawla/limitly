@@ -21,6 +21,8 @@ pub struct State {
     news: News = .Low
     zone: i64 = 0
     modal: Modal = .None
+    drop: Drop = .None
+    drop_in: Kind = .Dashboard
     shared: Shared = .Nothing
     copied: u64 = 0
     key_tool: u64 = 2

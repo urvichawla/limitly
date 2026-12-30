@@ -18,8 +18,8 @@ pub const PICK_PLAN: i64 = 16
 pub const SWITCH: i64 = 20
 pub const CONNECT: i64 = 40
 pub const DETAIL: i64 = 50
-const SET_RANGE: i64 = 70
-const SET_EVERY: i64 = 74
+pub const SET_RANGE: i64 = 70
+pub const SET_EVERY: i64 = 74
 pub const SET_THEME: i64 = 80
 pub const SET_BADGE: i64 = 84
 pub const SET_SIDE: i64 = 88
@@ -44,13 +44,19 @@ pub const LAST_DAY: i64 = 160
 pub const OPEN_CONSOLE: i64 = 170
 pub const COPY_STEP: i64 = 180
 pub const SET_PLAN: i64 = 190
-const SET_LEVEL: i64 = 195
+pub const SET_LEVEL: i64 = 195
 pub const ADD_TOOL: i64 = 200
 pub const ADD_THIS: i64 = 210
+pub const DROP_AWAY: i64 = 220
+pub const DROP_PICK: i64 = 221
 const CODE: str = "https://github.com/urvichawla/limitly"
 const NEWS: str = "https://x.com/UrviChawla20279"
 
 pub const SWITCH_COUNT: u64 = 9
+const LEFT_DOWN: u64 = 1
+const RIGHT_DOWN: u64 = 3
+const CONTROL: u64 = 262_144
+const COMMAND: u64 = 1_048_576
 pub const LOGIN: u64 = 8
 pub const ALERTS: u64 = 5
 pub const PERCENT: u64 = 6
@@ -159,6 +165,7 @@ pub fn update_ui(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
 }
 
 pub fn close_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
+    close_drop(me)
     let s = state(me)
     if !Mac.is_visible(s.popover) { return }
     Mac.close(s.popover, .None)
@@ -169,10 +176,12 @@ pub fn close_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
 }
 
 pub fn open_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
-    opening(me)
+    aim(me)
     lay_out_popover(me)
-    pop_open(me)
-    Mac.show_key(state(me).popover, .None)
+    let w = state(me).popover
+    Mac.draw_now(w)
+    Mac.show_key(w, .None)
+    Mac.renew_shadow(w)
     show_icon(me)
     if now() - state(me).refreshed_at >= 60 { refresh(me) }
 }
@@ -208,66 +217,7 @@ priv fn show_quick(me: Obj, on: bool) needs { Mac, std.Unsafe } {
     if on { settle_knobs(me) }
 }
 
-priv fn pick(me: Obj, view: Obj, at: Point, first: i64, names: Vec<str>, chosen: u64) needs { Mac } {
-    let menu = Mac.autorelease(Mac.new(Mac.menu_class()))
-    for i in 0..names.len() {
-        let item = Mac.autorelease(Mac.init_item(Mac.alloc(Mac.item_class()), text(names[i]), Mac.sel(c"act:"), text("")))
-        Mac.set_target(item, me)
-        Mac.set_tag(item, first + i.to_i64())
-        Mac.set_state(item, if i == chosen { 1 } else { 0 })
-        Mac.add_item(menu, item)
-    }
-    let _ = Mac.pop_up(menu, .None, at, view)
-}
-
-priv fn pick_range(me: Obj, from: Option<Obj>) needs { Mac } {
-    let .Some(view) = from else { return }
-    let names: Vec<str> = []
-    let chosen: u64 = 0
-    for i in 0..RANGES.len() {
-        names.push(range_name(RANGES[i]))
-        if RANGES[i] == range_hours() { chosen = i }
-    }
-    let r = range_box(grid_of(view))
-    pick(me, view, Point { x: r.x + 4.0, y: r.y + r.h + 6.0 }, SET_RANGE, names, chosen)
-}
-
 pub fn wait_name(minutes: i64) -> str { "$minutes min" }
-
-priv fn pick_every(me: Obj, from: Option<Obj>) needs { Mac } {
-    let .Some(view) = from else { return }
-    let .Some(button) = Mac.child(view, PICK_EVERY) else { return }
-    let names: Vec<str> = []
-    let chosen: u64 = 0
-    for i in 0..WAITS.len() {
-        names.push(wait_name(WAITS[i]))
-        if WAITS[i] == wait_minutes() { chosen = i }
-    }
-    let r = Mac.frame(button)
-    pick(me, view, Point { x: r.x, y: r.y + r.h + 4.0 }, SET_EVERY, names, chosen)
-}
-
-priv fn pick_level(me: Obj, from: Option<Obj>) needs { Mac } {
-    let .Some(view) = from else { return }
-    let .Some(button) = Mac.child(view, PICK_LEVEL) else { return }
-    let names: Vec<str> = []
-    let chosen: u64 = 0
-    for i in 0..LEVELS.len() {
-        names.push("At ${LEVELS[i]}% used")
-        if LEVELS[i] == alert_level() { chosen = i }
-    }
-    let r = Mac.frame(button)
-    pick(me, view, Point { x: r.x, y: r.y + r.h + 4.0 }, SET_LEVEL, names, chosen)
-}
-
-priv fn pick_plan(me: Obj, from: Option<Obj>) needs { Mac } {
-    let .Some(view) = from else { return }
-    let .Some(button) = Mac.child(view, PICK_PLAN) else { return }
-    let names: Vec<str> = []
-    for p in core.COPILOT_PLANS { names.push("Copilot $p") }
-    let r = Mac.frame(button)
-    pick(me, view, Point { x: r.x, y: r.y + r.h + 4.0 }, SET_PLAN, names, std.num.max(number(COPILOT_PLAN) - 1, 0).to_u64())
-}
 
 priv fn add_this(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let t = core.TOOLS[index]
@@ -278,6 +228,8 @@ priv fn add_this(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock, st
 }
 
 priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if tag == DROP_AWAY { close_drop(me); return }
+    if tag >= DROP_PICK { run(me, drop_pick(me, tag - DROP_PICK), .None); return }
     if tag >= SET_THEME && tag < SET_BADGE {
         set_number(THEME, tag - SET_THEME)
         use_theme()
@@ -308,7 +260,7 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
         OPEN_SETTINGS_TOO => open_dashboard(me, .Settings)
         HOME => show_quick(me, false)
         REFRESH => refresh(me)
-        PICK_EVERY => pick_every(me, view)
+        PICK_EVERY => open_drop(me, .Every, view)
         GO_LIMITS => go(me, .Limits)
         VISIT_CODE | VISIT_REPO => open_site(CODE)
         VISIT_DOCS => open_guide()
@@ -316,8 +268,8 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
         MODAL_NO => close_modal(me)
         OPEN_CONSOLE => open_console(me)
         ADD_TOOL => open_modal(me, .Add)
-        PICK_LEVEL => pick_level(me, view)
-        PICK_PLAN => pick_plan(me, view)
+        PICK_LEVEL => open_drop(me, .Level, view)
+        PICK_PLAN => open_drop(me, .Plan, view)
         COPY_CARD => copy_card(me)
         SAVE_CARD => save_card(me)
         POST_CARD => post_card(me)
@@ -331,7 +283,7 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
         GO_SETTINGS => go(me, .Settings)
         GO_ABOUT => go(me, .About)
         GO_BACK => go(me, .Overview)
-        PICK_RANGE => pick_range(me, view)
+        PICK_RANGE => open_drop(me, .Range, view)
         CLOSE_NOTICE => slide_notice(me, false)
         QUIT => Mac.quit(shared_app(), .None)
         _ => {}
@@ -342,16 +294,47 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
 pub fn on_act(me: Obj, _cmd: Obj, sender: Obj) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs } {
         let tag = Mac.tag(sender)
-        let in_menu = tag >= SET_RANGE && tag < SET_THEME || tag >= SET_PLAN && tag < ADD_TOOL || tag == OPEN_DASHBOARD
+        let in_menu = tag >= SET_RANGE && tag < SET_THEME || tag >= SET_PLAN && tag < ADD_TOOL || tag == OPEN_DASHBOARD || tag == OPEN_SETTINGS_TOO || tag == QUIT
         run(me, tag, if in_menu { .None } else { Mac.parent(sender) })
         update_ui(me)
     }
 }
 
+priv fn wants_menu() -> bool needs { Mac } {
+    let .Some(event) = Mac.current_event(shared_app()) else { return false }
+    let kind = Mac.event_kind(event)
+    kind == RIGHT_DOWN || kind == LEFT_DOWN && Mac.event_keys(event) & CONTROL != 0
+}
+
+priv fn show_menu(me: Obj, button: Obj) needs { Mac } {
+    let menu = Mac.autorelease(Mac.new(Mac.menu_class()))
+    let items: [(str, i64, str)] = [("Open Dashboard", OPEN_DASHBOARD, ","), ("Settings…", OPEN_SETTINGS_TOO, ""), ("Quit Limitly", QUIT, "q")]
+    for i in items {
+        if i.1 == QUIT { Mac.add_item(menu, Mac.separator(Mac.item_class())) }
+        let item = Mac.autorelease(Mac.init_item(Mac.alloc(Mac.item_class()), text(i.0), Mac.sel(c"act:"), text(i.2)))
+        Mac.set_target(item, me)
+        Mac.set_tag(item, i.1)
+        Mac.add_item(menu, item)
+    }
+    Mac.highlight(button, true)
+    let _ = Mac.pop_up(menu, .None, Point { x: 0.0, y: Mac.frame(button).h + 5.0 }, button)
+    Mac.highlight(button, false)
+}
+
+@c_fn("limitly_tap")
+pub fn on_tap(view: Obj, _cmd: Obj, event: Obj) {
+    provide { std.Unsafe, Mac } {
+        let .Some(button) = Mac.parent(view) else { return }
+        if Mac.event_keys(event) & COMMAND != 0 { Mac.pass_click(button, event); return }
+        on_toggle(owner_of(view).me, button, .Some(button))
+    }
+}
+
 @c_fn("limitly_toggle")
-pub fn on_toggle(me: Obj, _cmd: Obj, _sender: Option<Obj>) {
+pub fn on_toggle(me: Obj, _cmd: Obj, sender: Option<Obj>) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live } {
         let s = state(me)
+        if sender is .Some(_) && wants_menu() { close_popover(me); show_menu(me, s.button); return }
         if Mac.is_visible(s.popover) { close_popover(me); return }
         if std.sys.Clock.wall().ns - s.closed_at < JUST_CLOSED { return }
         open_popover(me)

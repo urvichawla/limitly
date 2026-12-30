@@ -1,0 +1,109 @@
+namespace app
+
+@derive(Copy, Eq)
+pub enum Drop { None, Range, Every, Level, Plan }
+
+const PAD: f64 = 6.0
+const LINE_TALL: f64 = 32.0
+const DROP_GAP: f64 = 6.0
+const CURVE: f64 = 12.0
+const PICKED: f64 = 13.5
+
+struct Choices { opener: i64, first: i64, names: Vec<str>, chosen: u64 }
+
+priv fn choices(d: Drop) -> Choices needs { Mac } {
+    let names: Vec<str> = []
+    let chosen: u64 = 0
+    match d {
+        .Range => {
+            for i in 0..RANGES.len() {
+                names.push(range_name(RANGES[i]))
+                if RANGES[i] == range_hours() { chosen = i }
+            }
+            Choices { opener: PICK_RANGE, first: SET_RANGE, names, chosen }
+        }
+        .Level => {
+            for i in 0..LEVELS.len() {
+                names.push("At ${LEVELS[i]}% used")
+                if LEVELS[i] == alert_level() { chosen = i }
+            }
+            Choices { opener: PICK_LEVEL, first: SET_LEVEL, names, chosen }
+        }
+        .Plan => {
+            for p in core.COPILOT_PLANS { names.push("Copilot $p") }
+            Choices { opener: PICK_PLAN, first: SET_PLAN, names, chosen: std.num.max(number(COPILOT_PLAN) - 1, 0).to_u64() }
+        }
+        _ => {
+            for i in 0..WAITS.len() {
+                names.push(wait_name(WAITS[i]))
+                if WAITS[i] == wait_minutes() { chosen = i }
+            }
+            Choices { opener: PICK_EVERY, first: SET_EVERY, names, chosen }
+        }
+    }
+}
+
+priv fn letters(chosen: bool, look: Look) -> Type { Type { size: PICKED, weight: if chosen { SEMIBOLD } else { REGULAR }, color: look.title } }
+
+priv fn drop_box(view: Obj, c: Choices) -> Option<Rect> needs { Mac, std.Unsafe } {
+    let .Some(button) = Mac.child(view, c.opener) else { return .None }
+    let from = Mac.frame(button)
+    let wide = from.w
+    for i in 0..c.names.len() { wide = std.num.max(wide, text_width(c.names[i], letters(true, NIGHT)) + 62.0) }
+    let tall = LINE_TALL * c.names.len().to_f64() + PAD * 2.0
+    let below = from.y + from.h + DROP_GAP
+    let y = if below + tall > Mac.bounds(view).h - 10.0 { from.y - DROP_GAP - tall } else { below }
+    .Some(Rect { x: from.x + from.w - wide, y, w: wide, h: tall })
+}
+
+priv fn drop_line(b: Rect, i: u64) -> Rect { Rect { x: b.x + PAD, y: b.y + PAD + LINE_TALL * i.to_f64(), w: b.w - PAD * 2.0, h: LINE_TALL } }
+
+pub fn lay_out_drop(view: Obj, me: Obj, d: Drop) needs { Mac, std.Unsafe } {
+    let c = choices(d)
+    let .Some(b) = drop_box(view, c) else { return }
+    start_buttons(view)
+    let all = Mac.bounds(view)
+    hot(view, me, DROP_AWAY, Rect { x: 0.0, y: 0.0, w: all.w, h: all.h }, "Close menu")
+    press_key(view, DROP_AWAY, ESCAPE)
+    for i in 0..c.names.len() { hot(view, me, DROP_PICK + i.to_i64(), drop_line(b, i), "${c.names[i]}${if i == c.chosen { ", chosen" } else { "" }}") }
+}
+
+pub fn draw_drop(view: Obj, o: Owner, d: Drop, look: Look) needs { Mac, std.Unsafe } {
+    let c = choices(d)
+    let .Some(b) = drop_box(view, c) else { return }
+    for i in 0..7 {
+        let grow = i.to_f64() * 1.6
+        fill(box(Rect { x: b.x - grow, y: b.y - grow + 5.0, w: b.w + grow * 2.0, h: b.h + grow * 2.0 }, CURVE + grow), ink_with(0x000000, if look.dark { 0.07 } else { 0.018 }))
+    }
+    let body = box(Rect { x: b.x + 0.5, y: b.y + 0.5, w: b.w - 1.0, h: b.h - 1.0 }, CURVE)
+    fill(body, ink(if look.dark { 0x1c1c1c } else { 0xffffff }))
+    stroke(body, ink(if look.dark { 0x3a3a3a } else { 0xd9d9d9 }), 1.0)
+    for i in 0..c.names.len() {
+        let r = drop_line(b, i)
+        let mid = r.y + r.h / 2.0
+        if o.glow == DROP_PICK + i.to_i64() { fill(box(r, CURVE - PAD + 2.0), ink_with(look.title, o.fade * if look.dark { 0.12 } else { 0.07 })) }
+        say(c.names[i], r.x + 11.0, mid, letters(i == c.chosen, look))
+        if i == c.chosen { symbol("checkmark", r.x + r.w - 15.0, mid, 10.5, SEMIBOLD, look.title) }
+    }
+}
+
+pub fn open_drop(me: Obj, d: Drop, view: Option<Obj>) needs { Mac, std.Unsafe } {
+    let .Some(from) = view else { return }
+    let s = state(me)
+    s.drop = d
+    s.drop_in = owner_of(from).kind
+    save(me, s)
+}
+
+pub fn close_drop(me: Obj) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    if s.drop is .None { return }
+    s.drop = .None
+    save(me, s)
+}
+
+pub fn drop_pick(me: Obj, i: i64) -> i64 needs { Mac, std.Unsafe } {
+    let first = choices(state(me).drop).first
+    close_drop(me)
+    first + i
+}

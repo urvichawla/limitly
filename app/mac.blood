@@ -38,6 +38,7 @@ pub shareable extern service Mac {
     @c_symbol("limitly_left") fn at_left() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("limitly_expire") fn at_expire() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
     @c_symbol("limitly_tidy") fn at_tidy() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
+    @c_symbol("limitly_tap") fn at_tap() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("limitly_escape") fn at_escape() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
     @c_symbol("limitly_reopen") fn at_reopen() -> std.ffi.CFn<fn(Obj, Obj, Obj, bool) -> bool>
     @c_symbol("limitly_fetch") fn at_fetch() -> std.ffi.CFn<fn(u64) -> ()>
@@ -108,6 +109,14 @@ pub shareable extern service Mac {
     @objc("performSelector:withObject:afterDelay:") fn after(o: Obj, sel: Obj, arg: Option<Obj>, seconds: f64)
     @objc("setDelegate:") fn set_delegate(o: Obj, delegate: Obj)
     @objc("addItem:") fn add_item(m: Obj, item: Obj)
+    @objc("separatorItem") fn separator(cls: Obj) -> Obj
+    @objc("currentEvent") fn current_event(app: Obj) -> Option<Obj>
+    @objc("type") fn event_kind(event: Obj) -> u64
+    @objc("modifierFlags") fn event_keys(event: Obj) -> u64
+    @objc("mouseDown:") fn pass_click(v: Obj, event: Obj)
+    @objc("setAutoresizingMask:") fn set_stretch(v: Obj, how: u64)
+    @objc("displayIfNeeded") fn draw_now(w: Obj)
+    @objc("highlight:") fn highlight(b: Obj, on: bool)
     @objc("initWithTitle:action:keyEquivalent:") fn init_item(i: Obj, title: Obj, action: Obj, key: Obj) -> Obj
     @objc("setTarget:") fn set_target(i: Obj, target: Obj)
     @objc("setTag:") fn set_tag(i: Obj, tag: i64)

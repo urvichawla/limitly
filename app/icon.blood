@@ -11,7 +11,7 @@ const BAR_WIDE: f64 = 4.0
 const BAR_TALL: f64 = 14.0
 
 @derive(Copy)
-struct Badge { used: Option<u64>, open: bool, kind: u64, right: bool, tools: u64 = 0, levels: [f64; 5] = [0.0; 5] }
+struct Badge { used: Option<u64>, kind: u64, right: bool, tools: u64 = 0, levels: [f64; 5] = [0.0; 5] }
 
 priv fn label(used: u64) -> Type { Type { size: 13.0, weight: if used >= 80 { BOLD } else { MEDIUM }, color: BLACK } }
 
@@ -27,7 +27,6 @@ priv fn draw_bars(b: Badge, x: f64) needs { Mac } {
 }
 
 priv fn draw_badge(b: Badge, w: f64) needs { Mac, std.Unsafe } {
-    if b.open { fill(box(Rect { x: 0.0, y: 0.0, w, h: HEIGHT }, 6.0), ink_with(BLACK, 0.16)) }
     let x = if b.right { w - PLAIN / 2.0 } else { PLAIN / 2.0 }
     let y = HEIGHT / 2.0
     match b.kind {
@@ -70,10 +69,11 @@ pub fn show_icon(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
     let at = now()
     let used: Option<u64> = if top_limit(s, at) is .Some(top) { .Some(top.window.used_percent(at)) } else { .None }
     let shown = if setting(SHOW_PERCENT) != .Off { used } else { Option<u64>.None }
-    let b = Badge { used: shown, open: Mac.is_visible(s.popover), kind: badge_kind(), right: badge_side() == 1 }
+    let b = Badge { used: shown, kind: badge_kind(), right: badge_side() == 1 }
     let tools = shown_tools()
     b.tools = tools.count
     for i in 0..tools.count { b.levels[i] = if s.readings[tools.at[i]].fullest(at) is .Some(w) { w.used_percent(at).to_f64() } else { 0.0 } }
     Mac.set_image(s.button, badge_image(b))
+    Mac.highlight(s.button, Mac.is_visible(s.popover))
     Mac.set_spoken(s.button, text(if used is .Some(n) { "Limitly, $n% used" } else { "Limitly" }))
 }

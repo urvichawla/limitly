@@ -17,6 +17,7 @@ const FLOATING: i64 = 3
 const ABOVE_MENUS: i64 = 25
 const UNIFIED: i64 = 3
 const TITLE_HIDDEN: i64 = 1
+const WIDE_AND_TALL: u64 = 18
 const NO_MOTION: i64 = 2
 const EIGHT_BIT: i32 = 520
 
@@ -32,6 +33,11 @@ pub fn build_window_classes() needs { Mac } {
     add_method(view, c"mouseExited:", Mac.at_away().raw(), c"v@:@")
     add_method(view, c"isFlipped", Mac.at_yes().raw(), c"B@:")
     Mac.finish_class(view)
+    let tap = Mac.new_class(Mac.view_class(), c"LimitlyTap", 0)
+    add_method(tap, c"mouseDown:", Mac.at_tap().raw(), c"v@:@")
+    add_method(tap, c"rightMouseDown:", Mac.at_tap().raw(), c"v@:@")
+    add_method(tap, c"acceptsFirstMouse:", Mac.at_yes().raw(), c"B@:@")
+    Mac.finish_class(tap)
     let button = Mac.new_class(Mac.button_class(), c"LimitlyButton", 0)
     add_method(button, c"acceptsFirstMouse:", Mac.at_yes().raw(), c"B@:@")
     Mac.finish_class(button)
@@ -48,6 +54,14 @@ priv fn new_view(me: Obj, kind: Kind, size: Size) -> Obj needs { Mac, std.Unsafe
     Mac.track_mouse(ready, Mac.autorelease(Mac.init_tracker(Mac.alloc(Mac.tracker_class()), Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, WATCH, ready, .None)))
     Mac.set_role(ready, text("AXGroup"))
     ready
+}
+
+pub fn cover_icon(me: Obj, button: Obj) needs { Mac, std.Unsafe } {
+    let view = Mac.create(Mac.class(c"LimitlyTap"), std.mem.size_of<Owner>())
+    std.ffi.MutPtr.from_raw<Owner>(Mac.room(view)).write(Owner { me, kind: .Popover })
+    let ready = Mac.autorelease(Mac.init_view(view, Mac.bounds(button)))
+    Mac.set_stretch(ready, WIDE_AND_TALL)
+    Mac.add_view(button, ready)
 }
 
 pub fn new_panel(me: Obj, kind: Kind) -> Obj needs { Mac, std.Unsafe } {
@@ -171,15 +185,23 @@ pub fn on_draw(view: Obj, _cmd: Obj, _dirty: Rect) {
             .Widget => draw_widget(o.me, look_of(view))
             .Notice => draw_notice(o.me, look_of(view))
         }
-        draw_hover(view, o)
+        let s = state(o.me)
+        if s.drop is .None || s.drop_in != o.kind { draw_hover(view, o) } else { draw_drop(view, o, s.drop, look_of(view)) }
     }
 }
 
 priv fn hover_round(kind: Kind, tag: i64) -> f64 {
     if tag == PICK_RANGE { return 20.0 }
-    if tag == OPEN_SETTINGS || tag == HOME || tag == CLOSE_NOTICE || tag == REFRESH { return 18.0 }
+    if tag == OPEN_SETTINGS || tag == HOME || tag == CLOSE_NOTICE { return 18.0 }
+    if tag == REFRESH { return 16.0 }
     if tag >= CONNECT && tag < DETAIL { return 15.0 }
-    if tag == VISIT_REPO { return 14.0 }
+    if tag == VISIT_REPO || tag >= ADD_THIS { return 15.0 }
+    if tag >= SET_PLAN && tag < ADD_TOOL { return 11.0 }
+    if tag == OPEN_CONSOLE || tag >= COPY_STEP && tag < SET_PLAN { return 10.0 }
+    if tag == PICK_LEVEL || tag == PICK_PLAN { return 13.0 }
+    if tag == SHARE { return 10.0 }
+    if tag >= SHOW_WEEK && tag <= SHOW_MONTH || tag >= SHOW_TOOL && tag < SEE_DAY { return 8.0 }
+    if tag == GO_LIMITS || tag >= VISIT_CODE && tag <= VISIT_X { return 11.0 }
     if tag >= MODAL_YES && tag <= POST_CARD { return 11.0 }
     if tag == SEE_URGENT || tag == SEE_NEXT { return 14.0 }
     if tag == PICK_EVERY { return if kind is .Dashboard { 15.0 } else { 8.0 } }
@@ -191,6 +213,7 @@ priv fn hover_round(kind: Kind, tag: i64) -> f64 {
 
 priv fn hover_box(button: Obj, tag: i64) -> Rect needs { Mac } {
     let r = Mac.frame(button)
+    if tag >= SHOW_WEEK && tag <= SHOW_MONTH || tag >= SHOW_TOOL && tag < SEE_DAY { return Rect { x: r.x + 2.0, y: r.y + 2.0, w: r.w - 4.0, h: r.h - 4.0 } }
     if tag >= SWITCH && tag < CONNECT { Rect { x: r.x + 4.0, y: r.y + 3.0, w: r.w - 8.0, h: r.h - 6.0 } } else { r }
 }
 
@@ -200,7 +223,9 @@ priv fn draw_hover(view: Obj, o: Owner) needs { Mac } {
     let .Some(b) = Mac.child(view, o.glow) else { return }
     if Mac.is_hidden(b) { return }
     let look = look_of(view)
-    fill(box(hover_box(b, o.glow), hover_round(o.kind, o.glow)), ink_with(look.title, o.fade * if look.dark { 0.07 } else { 0.05 }))
+    let r = hover_box(b, o.glow)
+    let round = if o.glow == ADD_TOOL || o.glow == VISIT_DOCS && r.h < 40.0 { r.h / 2.0 } else { hover_round(o.kind, o.glow) }
+    fill(box(r, round), ink_with(look.title, o.fade * if look.dark { 0.07 } else { 0.05 }))
 }
 
 pub fn fade_hover(view: Obj, dt: f64, calm: bool) -> bool needs { Mac, std.Unsafe } {

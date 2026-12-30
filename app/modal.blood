@@ -3,7 +3,7 @@ namespace app
 const CARD: f64 = 432.0
 pub const FIELD: i64 = 900
 const RETURN: str = "\r"
-const ESCAPE: str = "\u{1b}"
+pub const ESCAPE: str = "\u{1b}"
 
 @derive(Copy, Eq)
 pub enum Modal { None, Claude, GetClaude, ClaudeLogin, SendOne, GetCodex, CodexLogin, GetCopilot, CopilotLogin, CopilotAccess, CopilotPlan, Add, Key, BadKey, KeyFailed, HasLine, Unreadable, CantSave, CantRemove, Share }
@@ -36,7 +36,7 @@ priv fn button_box(b: Rect, i: u64, count: u64) -> Rect {
     Rect { x: b.x + 28.0 + (w + 12.0) * i.to_f64(), y: b.y + b.h - 64.0, w, h: 40.0 }
 }
 
-priv fn press_key(view: Obj, tag: i64, key: str) needs { Mac } {
+pub fn press_key(view: Obj, tag: i64, key: str) needs { Mac } {
     if Mac.child(view, tag) is .Some(b) { Mac.set_key(b, text(key)) }
 }
 

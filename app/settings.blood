@@ -14,7 +14,9 @@ const TILE_TOP: f64 = 453.0
 const TILE_TALL: f64 = 91.0
 const LAST_ROW: f64 = 578.0
 const LAST_TALL: f64 = 117.0
-const LINK_AT: [f64; 3] = [18.0, 172.0, 330.0]
+const LINKS: [str; 3] = ["Open Source", "Documentation", "Follow Us"]
+const LINK_NOTES: [str; 3] = ["Star us on GitHub", "Read the docs", "On X (Twitter)"]
+const MADE: f64 = 326.0
 const SKY: u32 = 0xcfcfcf
 const HEART: u32 = 0xe8364a
 const SNOW: u32 = 0xffffff
@@ -31,8 +33,8 @@ priv fn style_card(g: Grid) -> f64 { STYLE_CARD + g.extra * 0.42 }
 priv fn tile_step(g: Grid) -> f64 { (face_card(g) - 25.0) / 3.0 }
 priv fn sides(g: Grid) -> f64 { g.wide - style_card(g) - 148.0 }
 priv fn badge_step(g: Grid) -> f64 { (sides(g) - 45.0) / 3.0 }
-priv fn link_at(g: Grid, i: u64) -> f64 { LINK_AT[i] + g.extra * 0.16 * i.to_f64() }
-priv fn made_at(g: Grid) -> f64 { 456.0 + g.extra * 0.48 }
+priv fn link_gap(g: Grid) -> f64 { 17.0 + g.extra * 0.12 }
+priv fn made_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - MADE - 12.0, y: LAST_ROW + 17.0, w: MADE, h: LAST_TALL - 34.0 } }
 priv fn right_wide(g: Grid) -> f64 { g.wide - right_card(g) }
 priv fn prefer_line(g: Grid, i: u64) -> Rect { Rect { x: g.left + right_card(g), y: TOP_ROW + 50.0 + LINE * i.to_f64(), w: right_wide(g), h: LINE } }
 priv fn switch_line(g: Grid, i: u64) -> Rect { prefer_line(g, i - core.TOOLS.len()) }
@@ -50,10 +52,22 @@ priv fn every_box(g: Grid) -> Rect {
 priv fn theme_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + 18.0 + tile_step(g) * i.to_f64(), y: TILE_TOP, w: tile_step(g) - 11.0, h: TILE_TALL } }
 priv fn badge_tile(g: Grid, i: u64) -> Rect { Rect { x: g.left + style_card(g) + 17.0 + badge_step(g) * i.to_f64(), y: TILE_TOP, w: badge_step(g) - 10.0, h: TILE_TALL } }
 priv fn side_box(g: Grid, i: f64) -> Rect { Rect { x: g.left + style_card(g) + sides(g) + 65.0 * i, y: TILE_TOP + 41.0, w: 65.0, h: 30.0 } }
-priv fn link_spot(g: Grid, i: u64) -> Rect { Rect { x: g.left + link_at(g, i), y: LAST_ROW + 66.0, w: 134.0, h: 42.0 } }
-priv fn code_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 143.0, y: LAST_ROW + 45.0, w: 121.0, h: 28.0 } }
+priv fn link_wide(i: u64) -> f64 needs { Mac, std.Unsafe } {
+    let name = text_width(LINKS[i], Type { size: NAME, weight: MEDIUM, color: 0 })
+    let note = text_width(LINK_NOTES[i], Type { size: SMALL, weight: REGULAR, color: 0 })
+    39.0 + std.num.max(name, note) + 12.0
+}
+priv fn link_spot(g: Grid, i: u64) -> Rect needs { Mac, std.Unsafe } {
+    let x = g.left + 12.0
+    for n in 0..i { x = x + link_wide(n) + link_gap(g) }
+    Rect { x, y: LAST_ROW + 62.0, w: link_wide(i), h: 45.0 }
+}
+priv fn code_box(g: Grid) -> Rect {
+    let m = made_box(g)
+    Rect { x: m.x + m.w - 16.0 - 98.0, y: m.y + m.h / 2.0 - 15.0, w: 98.0, h: 30.0 }
+}
 
-pub fn lay_out_settings(view: Obj, me: Obj, g: Grid) needs { Mac } {
+pub fn lay_out_settings(view: Obj, me: Obj, g: Grid) needs { Mac, std.Unsafe } {
     let listed = listed_tools()
     for i in 0..listed.count {
         let index = listed.at[i]
@@ -250,29 +264,28 @@ priv fn draw_badges(m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
 priv fn draw_support(g: Grid, look: Look) needs { Mac, std.Unsafe } {
     card(Rect { x: g.left, y: LAST_ROW, w: g.wide, h: LAST_TALL }, 14.0, look)
     heading(g.left, LAST_ROW + 24.0, "info.circle", "About & Support", "Learn more about Limitly", look)
-    let names = ["Open Source", "Documentation", "Follow Us"]
-    let notes = ["Star us on GitHub", "Read the docs", "On X (Twitter)"]
-    for i in 0..names.len() {
+    for i in 0..LINKS.len() {
         let b = link_spot(g, i)
         let mid = b.y + b.h / 2.0
-        if i == 2 { glyph("x", b.x + 13.0, mid - 2.0, 15.0, look.title) } else { symbol(if i == 0 { "star" } else { "book" }, b.x + 13.0, mid - 2.0, 16.0, MEDIUM, look.title) }
-        pair(b.x + 35.0, mid - 0.5, names[i], notes[i], look)
-        if i < 2 { rule(link_at(g, i + 1) + g.left - 8.0, b.y + 7.0, 1.0, 27.0, look) }
+        if i == 2 { glyph("x", b.x + 17.0, mid, 15.0, look.title) } else { symbol(if i == 0 { "star" } else { "book" }, b.x + 17.0, mid, 16.0, MEDIUM, look.title) }
+        pair(b.x + 39.0, mid, LINKS[i], LINK_NOTES[i], look)
+        if i < 2 { rule(b.x + b.w + link_gap(g) / 2.0 - 0.5, b.y + 9.0, 1.0, 27.0, look) }
     }
-    let x = g.left + made_at(g)
-    let mid = LAST_ROW + LAST_TALL / 2.0
-    fill(box(Rect { x, y: LAST_ROW + 17.0, w: g.wide - made_at(g) - 12.0, h: 84.0 }, 14.0), ink(if look.dark { 0x222222 } else { 0xf2f2f2 }))
-    let words = Type { size: 11.0, weight: SEMIBOLD, color: look.title }
-    say("Built with", x + 14.0, mid - 9.0, words)
-    let after = x + 14.0 + text_width("Built with", words)
-    symbol("heart.fill", after + 9.0, mid - 8.5, 9.5, REGULAR, HEART)
-    say("for the developer community", after + 18.0, mid - 9.0, words)
-    say("A minimal, open-source AI usage tracker.", x + 14.0, mid + 9.0, Type { size: 10.5, weight: REGULAR, color: look.soft })
+    let m = made_box(g)
+    let mid = m.y + m.h / 2.0
+    fill(box(m, 14.0), ink(if look.dark { 0x222222 } else { 0xf2f2f2 }))
+    let words = Type { size: 12.5, weight: SEMIBOLD, color: look.title }
+    say("Built with", m.x + 16.0, mid - 9.0, words)
+    let after = m.x + 16.0 + text_width("Built with", words)
+    symbol("heart.fill", after + 10.0, mid - 8.5, 10.5, REGULAR, HEART)
+    say("for developers", after + 20.0, mid - 9.0, words)
+    say("Free and open source", m.x + 16.0, mid + 9.5, Type { size: 12.0, weight: REGULAR, color: look.soft })
     let b = code_box(g)
-    fill(box(b, 14.0), ink(look.title))
-    glyph("github", b.x + 14.5, b.y + 14.0, 10.5, look.page)
-    say("View on GitHub", b.x + 23.0, b.y + 14.0, Type { size: 10.5, weight: MEDIUM, color: look.page })
-    symbol("arrow.right", b.x + b.w - 11.0, b.y + 14.0, 7.5, SEMIBOLD, look.page)
+    let line = b.y + b.h / 2.0
+    fill(box(b, 15.0), ink(look.title))
+    glyph("github", b.x + 18.0, line, 13.5, look.page)
+    say("GitHub", b.x + 31.0, line, Type { size: 12.5, weight: MEDIUM, color: look.page })
+    symbol("arrow.right", b.x + b.w - 15.0, line, 8.5, SEMIBOLD, look.page)
 }
 
 pub fn draw_settings(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe, std.sys.Clock } {

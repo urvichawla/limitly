@@ -55,6 +55,7 @@ priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.
     Mac.set_target(button, me)
     Mac.set_action(button, Mac.sel(c"toggle:"))
     let _ = Mac.send_on(button, MOUSE_DOWN)
+    cover_icon(me, button)
     let waiting = core.Reading.of(.Waiting, 0)
     save(me, State {
         button
