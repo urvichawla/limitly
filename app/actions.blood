@@ -13,6 +13,8 @@ pub const QUIT: i64 = 10
 pub const PICK_RANGE: i64 = 11
 pub const CLOSE_NOTICE: i64 = 12
 pub const PICK_EVERY: i64 = 14
+pub const PICK_LEVEL: i64 = 15
+pub const PICK_PLAN: i64 = 16
 pub const SWITCH: i64 = 20
 pub const CONNECT: i64 = 40
 pub const DETAIL: i64 = 50
@@ -36,20 +38,29 @@ pub const SHOW_WEEK: i64 = 116
 pub const SHOW_MONTH: i64 = 117
 pub const SEE_URGENT: i64 = 118
 pub const SEE_NEXT: i64 = 119
+pub const SHOW_TOOL: i64 = 120
+pub const SEE_DAY: i64 = 130
+pub const LAST_DAY: i64 = 160
+pub const OPEN_CONSOLE: i64 = 170
+pub const COPY_STEP: i64 = 180
+pub const SET_PLAN: i64 = 190
+const SET_LEVEL: i64 = 195
+pub const ADD_TOOL: i64 = 200
+pub const ADD_THIS: i64 = 210
 const CODE: str = "https://github.com/urvichawla/limitly"
 const NEWS: str = "https://x.com/UrviChawla20279"
 
-pub const SWITCH_COUNT: u64 = 7
-pub const LOGIN: u64 = 6
-pub const ALERTS: u64 = 3
-pub const PERCENT: u64 = 4
-pub const WIDGET: u64 = 5
+pub const SWITCH_COUNT: u64 = 9
+pub const LOGIN: u64 = 8
+pub const ALERTS: u64 = 5
+pub const PERCENT: u64 = 6
+pub const WIDGET: u64 = 7
 const ENABLED: i64 = 1
 const JUST_CLOSED: i64 = 250_000_000
 
 pub fn switch_name(i: u64) -> str {
     match i {
-        0 | 1 | 2 => core.TOOLS[i].name()
+        0 | 1 | 2 | 3 | 4 => core.TOOLS[i].name()
         ALERTS => "Limit Alerts"
         PERCENT => "Percentage in Menu Bar"
         WIDGET => "Floating Widget"
@@ -59,7 +70,7 @@ pub fn switch_name(i: u64) -> str {
 
 pub fn switch_note(i: u64) -> str {
     match i {
-        ALERTS => "Get notified when you’re close to a limit"
+        ALERTS => "Also warns if you’re going too fast"
         PERCENT => "Show usage percentage in the menu bar"
         WIDGET => "Keep a compact widget on screen"
         _ => "Starts with your Mac"
@@ -81,7 +92,7 @@ pub fn switch_icon(i: u64) -> str {
 
 pub fn switch_on(i: u64) -> bool needs { Mac } {
     match i {
-        0 | 1 | 2 => is_on(core.TOOLS[i])
+        0 | 1 | 2 | 3 | 4 => is_on(core.TOOLS[i])
         ALERTS => setting(LIMIT_ALERTS) != .Off
         PERCENT => setting(SHOW_PERCENT) != .Off
         WIDGET => setting(SHOW_WIDGET) == .On
@@ -103,7 +114,7 @@ priv fn toggle_login() needs { Mac } {
 priv fn toggle(me: Obj, i: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let on = switch_on(i)
     match i {
-        0 | 1 | 2 => {
+        0 | 1 | 2 | 3 | 4 => {
             let t = core.TOOLS[i]
             if t is .Claude && on && core.is_connected(home()) && !disconnect_claude() { open_modal(me, .CantRemove); return }
             set_setting(tool_key(t), !on)
@@ -116,12 +127,26 @@ priv fn toggle(me: Obj, i: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.
     }
 }
 
-priv fn connect(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock } {
-    match core.TOOLS[index] {
-        .Claude => open_modal(me, .Claude)
-        .Codex => open_site("https://openai.com/codex/")
-        .OpenCode => open_modal(me, .Key)
-    }
+priv fn connect(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let s = state(me)
+    if core.TOOLS[index].is_extra() { s.key_tool = index }
+    save(me, s)
+    let status = s.readings[index].status
+    open_modal(me, match core.TOOLS[index] {
+        .Claude => match status {
+            .NotInstalled => .GetClaude
+            .SignedOut => .ClaudeLogin
+            _ => .Claude
+        }
+        .Codex => if status is .SignedOut { .CodexLogin } else { .GetCodex }
+        .OpenCode | .OpenRouter => .Key
+        .Copilot => match status {
+            .SignedOut => .CopilotLogin
+            .NeedsAccess => .CopilotAccess
+            .NotConnected => .CopilotPlan
+            _ => .GetCopilot
+        }
+    })
 }
 
 pub fn update_ui(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
@@ -222,6 +247,36 @@ priv fn pick_every(me: Obj, from: Option<Obj>) needs { Mac } {
     pick(me, view, Point { x: r.x, y: r.y + r.h + 4.0 }, SET_EVERY, names, chosen)
 }
 
+priv fn pick_level(me: Obj, from: Option<Obj>) needs { Mac } {
+    let .Some(view) = from else { return }
+    let .Some(button) = Mac.child(view, PICK_LEVEL) else { return }
+    let names: Vec<str> = []
+    let chosen: u64 = 0
+    for i in 0..LEVELS.len() {
+        names.push("At ${LEVELS[i]}% used")
+        if LEVELS[i] == alert_level() { chosen = i }
+    }
+    let r = Mac.frame(button)
+    pick(me, view, Point { x: r.x, y: r.y + r.h + 4.0 }, SET_LEVEL, names, chosen)
+}
+
+priv fn pick_plan(me: Obj, from: Option<Obj>) needs { Mac } {
+    let .Some(view) = from else { return }
+    let .Some(button) = Mac.child(view, PICK_PLAN) else { return }
+    let names: Vec<str> = []
+    for p in core.COPILOT_PLANS { names.push("Copilot $p") }
+    let r = Mac.frame(button)
+    pick(me, view, Point { x: r.x, y: r.y + r.h + 4.0 }, SET_PLAN, names, std.num.max(number(COPILOT_PLAN) - 1, 0).to_u64())
+}
+
+priv fn add_this(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let t = core.TOOLS[index]
+    let on = is_on(t)
+    set_setting(tool_key(t), !on)
+    start_again(me, index)
+    if !on && read_key(t) is .None { connect(me, index) }
+}
+
 priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     if tag >= SET_THEME && tag < SET_BADGE {
         set_number(THEME, tag - SET_THEME)
@@ -237,6 +292,15 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
         open_dashboard(me, .Detail((tag - DETAIL).to_u64()))
         return
     }
+    if tag >= SHOW_TOOL && tag < SEE_DAY { set_number(PAST_TOOL, tag - SHOW_TOOL + 1); return }
+    if tag >= ADD_THIS { add_this(me, (tag - ADD_THIS).to_u64()); return }
+    if tag >= SET_LEVEL && tag < ADD_TOOL { set_number(LEVEL, LEVELS[(tag - SET_LEVEL).to_u64()]); return }
+    if tag >= SET_PLAN && tag < SET_LEVEL {
+        set_number(COPILOT_PLAN, tag - SET_PLAN + 1)
+        if state(me).modal is .None { start_again(me, 3) }
+        return
+    }
+    if tag >= COPY_STEP && tag < SET_PLAN { copy_step(me, (tag - COPY_STEP).to_u64()); return }
     if tag >= CONNECT && tag < DETAIL { connect(me, (tag - CONNECT).to_u64()); return }
     if tag >= SWITCH && tag < CONNECT { toggle(me, (tag - SWITCH).to_u64()); return }
     match tag {
@@ -250,6 +314,10 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
         VISIT_DOCS => open_guide()
         MODAL_YES => answer_modal(me)
         MODAL_NO => close_modal(me)
+        OPEN_CONSOLE => open_console(me)
+        ADD_TOOL => open_modal(me, .Add)
+        PICK_LEVEL => pick_level(me, view)
+        PICK_PLAN => pick_plan(me, view)
         COPY_CARD => copy_card(me)
         SAVE_CARD => save_card(me)
         POST_CARD => post_card(me)
@@ -274,7 +342,7 @@ priv fn run(me: Obj, tag: i64, view: Option<Obj>) needs { Mac, std.Unsafe, std.s
 pub fn on_act(me: Obj, _cmd: Obj, sender: Obj) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs } {
         let tag = Mac.tag(sender)
-        let in_menu = tag >= SET_RANGE && tag < SET_THEME || tag == OPEN_DASHBOARD
+        let in_menu = tag >= SET_RANGE && tag < SET_THEME || tag >= SET_PLAN && tag < ADD_TOOL || tag == OPEN_DASHBOARD
         run(me, tag, if in_menu { .None } else { Mac.parent(sender) })
         update_ui(me)
     }

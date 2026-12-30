@@ -1,0 +1,61 @@
+namespace core
+
+const GH_WAIT: u64 = 20
+pub const COPILOT_PLANS: [str; 3] = ["Pro", "Pro+", "Max"]
+const PLAN_DOLLARS: [f64; 3] = [15.0, 70.0, 200.0]
+
+pub fn next_month(now: i64) -> i64 {
+    let year = year_of(now)
+    for m in 1..12 {
+        let at = day_number(year, m, 1) * DAY
+        if at > now { return at }
+    }
+    day_number(year + 1, 0, 1) * DAY
+}
+
+priv fn may_read(answer: str) -> bool {
+    for line in answer.lines() {
+        if !line.starts_with("X-Oauth-Scopes:") { continue }
+        for scope in line.replace("X-Oauth-Scopes:", "").split(",") { if scope.trim() == "user" { return true } }
+        return false
+    }
+    true
+}
+
+priv fn spent(body: str) -> f64 fails { std.json.Bad } {
+    let items = std.json.Cursor.new(body).field("usageItems")?
+    let sum = 0.0
+    loop {
+        let .Some(item) = items.next_elem()? else { break }
+        sum += item.f64_or("grossAmount", 0.0)?
+    }
+    sum
+}
+
+pub fn decode_copilot(answer: str, plan: u64, now: i64) -> Reading fails { std.json.Bad } {
+    let first = answer.split("\n")[0].split(" ")
+    let status = if first.len() > 1 { leading_number(first[1]) } else { 0 }
+    if status == 401 { return Reading.of(.SignedOut, now) }
+    if status == 403 || status == 404 { return Reading.of(if may_read(answer) { .NoPlan } else { .NeedsAccess }, now) }
+    let start = answer.find("{") ?? 0
+    if status != 200 || start == 0 { return Reading.of(.Unreachable, now) }
+    let room = PLAN_DOLLARS[plan]
+    let used = spent(answer[start..answer.len()].clone())?
+    let r = Reading.of(.Ready, now)
+    r.push(Window { span: .Monthly, used: std.num.min(100.0, used / room * 100.0), resets_at: next_month(now) })
+    r
+}
+
+pub fn fetch_copilot(home: str, user: str, program: str, plan: u64, now: i64) -> Reading needs { std.sys.Fs, std.sys.Process } {
+    let vars: Vec<str> = ["USER=$user", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1"]
+    try {
+        let who = run_program(home, program, vars, ["api", "user", "--hostname", "github.com"], GH_WAIT)?
+        if who.code == 4 { return Reading.of(.SignedOut, now) }
+        if who.text.is_empty() { return Reading.of(.Unreachable, now) }
+        let .Some(name) = std.json.Cursor.new(who.text).opt_str("login")? else { return Reading.of(.SignedOut, now) }
+        let answer = run_program(home, program, vars, ["api", "-i", "--hostname", "github.com", "users/$name/settings/billing/ai_credit/usage"], GH_WAIT)?
+        decode_copilot(answer.text, plan, now)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => Reading.of(.Unreachable, now)
+    }
+}

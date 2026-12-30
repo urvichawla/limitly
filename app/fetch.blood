@@ -2,39 +2,87 @@ namespace app
 
 const UTILITY: i64 = 17
 const EARLY: i64 = 15
+const CLAUDE_GAP: i64 = 300
+
+@derive(Copy, Eq)
+pub enum Ask { Look, Ask, SignIn }
 
 @derive(Copy)
-struct Job { owner: Obj, index: u64, reading: core.Reading }
+struct Job { owner: Obj, index: u64, reading: core.Reading, ask: Ask }
 
 priv fn job(at: u64) -> std.ffi.MutPtr<Job> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Job>(at) }
 
-priv fn read_tool(t: core.Tool) -> core.Reading needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn user_name(h: str) -> str needs { std.sys.Env } {
+    let parts = h.split("/")
+    std.os.env("USER") ?? parts[parts.len() - 1].clone()
+}
+
+priv fn read_claude(ask: Ask, last: core.Reading) -> core.Reading needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let h = home()
+    if ask is .Look {
+        let saved = core.read_claude(h)
+        return if saved.count > 0 && saved.at > last.at { saved } else { last }
+    }
+    if ask is .SignIn && core.find_claude(h) is .Some(path) { core.sign_in_claude(h, user_name(h), path) }
+    core.fetch_claude(h, user_name(h), now())
+}
+
+priv fn read_tool(t: core.Tool, ask: Ask, last: core.Reading) -> core.Reading needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let h = home()
     match t {
-        .Claude => core.read_claude(h)
+        .Claude => read_claude(ask, last)
         .Codex => match core.find_program(h, "codex") {
-            .Some(path) => core.fetch_codex(h, path, now())
+            .Some(path) => {
+                if ask is .SignIn { core.sign_in_codex(h, user_name(h), path) }
+                core.fetch_codex(h, path, now())
+            }
             .None => core.Reading.of(.NotInstalled, now())
         }
-        .OpenCode => match read_key() {
+        .OpenCode => match read_key(t) {
             .Some(key) => core.fetch_opencode(h, key, now())
             .None => core.Reading.of(.NotConnected, now())
+        }
+        .OpenRouter => match read_key(t) {
+            .Some(key) => core.fetch_openrouter(h, key, now())
+            .None => core.Reading.of(.NotConnected, now())
+        }
+        .Copilot => match core.find_program(h, "gh") {
+            .Some(path) => {
+                let plan = number(COPILOT_PLAN)
+                if plan == 0 { core.Reading.of(.NotConnected, now()) } else { core.fetch_copilot(h, user_name(h), path, std.num.clamp(plan - 1, 0, 2).to_u64(), now()) }
+            }
+            .None => core.Reading.of(.NotInstalled, now())
         }
     }
 }
 
-priv fn fetch(me: Obj, i: u64) needs { Mac, std.Unsafe } {
+priv fn fetch(me: Obj, i: u64, ask: Ask) needs { Mac, std.Unsafe, std.sys.Clock } {
     let s = state(me)
     if s.busy[i] || !is_on(core.TOOLS[i]) { return }
     s.busy[i] = true
+    if i == 0 && ask != .Look { s.asked_at = now() }
     save(me, s)
     let at = Mac.calloc(1, std.mem.size_of<Job>())
-    job(at).write(Job { owner: me, index: i, reading: core.Reading.of(.Waiting, 0) })
+    job(at).write(Job { owner: me, index: i, reading: s.readings[i], ask })
     Mac.later(Mac.background(UTILITY, 0), at, Mac.at_fetch())
 }
 
-pub fn refresh(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
-    for i in 0..core.TOOLS.len() { fetch(me, i) }
+priv fn claude_ask(s: State) -> Ask needs { std.sys.Clock } {
+    if now() - s.asked_at >= CLAUDE_GAP - EARLY { .Ask } else { .Look }
+}
+
+pub fn sign_in(me: Obj, index: u64) needs { Mac, std.Unsafe, std.sys.Clock } {
+    let s = state(me)
+    if s.busy[index] { return }
+    s.readings[index] = core.Reading.of(.SigningIn, 0)
+    save(me, s)
+    fetch(me, index, .SignIn)
+}
+
+pub fn refresh(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } { refresh_with(me, .Ask) }
+
+priv fn refresh_with(me: Obj, claude: Ask) needs { Mac, std.Unsafe, std.sys.Clock } {
+    for i in 0..core.TOOLS.len() { fetch(me, i, if i == 0 { claude } else { .Ask }) }
     let s = state(me)
     s.refreshed_at = now()
     save(me, s)
@@ -45,7 +93,7 @@ pub fn on_fetch(at: u64) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let pool = Mac.pool_push()
         let j = job(at).read()
-        j.reading = read_tool(core.TOOLS[j.index])
+        j.reading = read_tool(core.TOOLS[j.index], j.ask, j.reading)
         job(at).write(j)
         Mac.later(main_queue(), at, Mac.at_fetched())
         Mac.pool_pop(pool)
@@ -66,7 +114,7 @@ pub fn on_fetched(at: u64) {
         note_use(j.owner, j.index, fresh)
         watch_resets(j.index, fresh)
         if fresh.went_up(last) { set_number(active_key(core.TOOLS[j.index]), now()) }
-        alert_if_low(j.owner, j.index, fresh, last)
+        if !alert_if_low(j.owner, j.index, fresh, last) { alert_if_fast(j.owner, j.index, fresh) }
         tell_if_back(j.owner)
         update_ui(j.owner)
     }
@@ -87,7 +135,7 @@ pub fn on_tidy(me: Obj, _cmd: Obj, _none: Option<Obj>) {
 @c_fn("limitly_minute")
 pub fn on_minute(me: Obj, _cmd: Obj, _timer: Obj) {
     provide { std.Unsafe, Mac, std.sys.Clock.Live } {
-        if now() - state(me).refreshed_at >= wait_minutes() * 60 - EARLY { refresh(me) } else { fetch(me, 0) }
+        if now() - state(me).refreshed_at >= wait_minutes() * 60 - EARLY { refresh_with(me, claude_ask(state(me))) } else { fetch(me, 0, claude_ask(state(me))) }
         tell_if_back(me)
         update_ui(me)
         Mac.after(me, Mac.sel(c"tidy:"), .None, 1.0)

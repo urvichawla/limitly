@@ -22,7 +22,8 @@ priv fn meter(usage: std.json.Cursor, key: str, span: Span) -> Option<Window> fa
 }
 
 pub fn decode_opencode(body: str, status: u64, now: i64) -> Reading fails { std.json.Bad } {
-    if status == 401 || status == 403 { return Reading.of(.SignedOut, now) }
+    if status == 401 { return Reading.of(.SignedOut, now) }
+    if status == 403 { return Reading.of(.NoPlan, now) }
     if status != 200 { return Reading.of(.Unreachable, now) }
     let usage = std.json.Cursor.new(body).field("usage")?
     let r = Reading.of(.Ready, now)
@@ -44,8 +45,9 @@ pub fn parse_time(t: str) -> i64 fails { std.Malformed, std.Overflow } {
     days * 86_400 + clock
 }
 
-pub fn fetch_opencode(home: str, key: str, now: i64) -> Reading needs { std.sys.Process } {
-    if !is_key(key) { return Reading.of(.SignedOut, now) }
+pub struct Page { body: str, status: u64 }
+
+pub fn get_with_key(home: str, url: str, key: str) -> Page needs { std.sys.Process } fails { std.sys.IoError } {
     let command = std.sys.command("/usr/bin/curl")
     for a in ["-q", "--silent", "--proto", "=https", "--max-time", "15", "--max-filesize", "65536", "--write-out", "\n%{http_code}", "--config", "-"] {
         std.sys.arg(mut command, a)
@@ -53,16 +55,20 @@ pub fn fetch_opencode(home: str, key: str, now: i64) -> Reading needs { std.sys.
     command.env = .Some(child_env(home, command.program))
     std.sys.timeout(mut command, 20 * SECOND)
     let options = std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }
+    let child = std.sys.spawn_io(command, options)?
+    let sent = try child.write_all("url = \"$url\"\nheader = \"Authorization: Bearer $key\"\n")
+    child.close_stdin()
+    let out = std.sys.IoChild.close(move child)?.stdout
+    if sent is .Err(_) || out.len() < STATUS_TAIL { return Page { body: "", status: 0 } }
+    let split = out.len() - STATUS_TAIL
+    Page { body: std.text.from_utf8_slice(out[0..split]) ?? "", status: std.num.parse_u64(std.text.from_utf8_slice(out[split + 1..out.len()]) ?? "") ?? 0 }
+}
+
+pub fn fetch_opencode(home: str, key: str, now: i64) -> Reading needs { std.sys.Process } {
+    if !is_key(key) { return Reading.of(.SignedOut, now) }
     try {
-        let child = std.sys.spawn_io(command, options)?
-        let sent = try child.write_all("url = \"$USAGE_URL\"\nheader = \"Authorization: Bearer $key\"\n")
-        child.close_stdin()
-        let out = std.sys.IoChild.close(move child)?.stdout
-        if sent is .Err(_) { return Reading.of(.Unreachable, now) }
-        if out.len() < STATUS_TAIL { return Reading.of(.Unreachable, now) }
-        let split = out.len() - STATUS_TAIL
-        let status = std.num.parse_u64(out[split + 1..out.len()]) ?? 0
-        decode_opencode(out[0..split].clone(), status, now)?
+        let page = get_with_key(home, USAGE_URL, key)?
+        decode_opencode(page.body, page.status, now)?
     } catch {
         std.sys.IoError { .. } | std.json.Bad { .. } => Reading.of(.Unreachable, now)
     }

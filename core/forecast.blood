@@ -34,7 +34,7 @@ pub fn worse(a: Window, b: Window, now: i64) -> bool {
 pub fn Reading.tightest_window(r: Reading, now: i64) -> Option<Window> {
     if r.count == 0 { return .None }
     let top = r.windows[0]
-    for i in 1..r.count { if worse(r.windows[i], top, now) { top = r.windows[i] } }
+    for i in 1..r.count { if r.windows[i].is_whole() && worse(r.windows[i], top, now) { top = r.windows[i] } }
     .Some(top)
 }
 
@@ -46,7 +46,7 @@ priv fn moment(at: i64, now: i64, zone: i64) -> str {
 
 pub fn forecast_short(w: Window, now: i64, zone: i64) -> str {
     match w.outlook(now) {
-        .Unknown => "Too early to tell"
+        .Unknown => if w.span is .Credits { if w.used >= 100.0 { "Credits used up" } else { "Doesn’t reset" } } else { "Too early to tell" }
         .Fine => "On track"
         .Short(at) => "Runs out ${moment(at, now, zone)}"
         .Out => "Back ${moment(w.resets_at, now, zone)}"
@@ -54,7 +54,8 @@ pub fn forecast_short(w: Window, now: i64, zone: i64) -> str {
 }
 
 pub fn forecast(name: str, w: Window, now: i64, zone: i64) -> (str, str) {
-    let limit = match w.span { .FiveHour => "5h session", .Weekly => "weekly limit", .Monthly => "monthly limit", .Other => "limit" }
+    let limit = match w.span { .FiveHour => "5h session", .Weekly => "weekly limit", .Monthly => "monthly limit", .Daily => "daily limit", .WeeklyOf(_) => "weekly limit", .Other | .Credits => "limit" }
+    if w.span is .Credits { return ("${w.left(now)}% of your $name credits left", "Credits don’t reset. Top up when they run low.") }
     match w.outlook(now) {
         .Unknown => ("Too early to tell", "Use $name a little more to see if it will last.")
         .Fine => ("You’re on track", "$name should last until it resets ${moment(w.resets_at, now, zone)}.")

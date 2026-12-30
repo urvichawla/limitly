@@ -63,17 +63,23 @@ priv fn draw_sources(s: State, g: Grid, look: Look) needs { Mac, std.Unsafe } {
     symbol("chart.bar", x + 38.0, FACTS + 30.0, 19.0, MEDIUM, look.title)
     say("Where the numbers come from", x + 64.0, FACTS + 28.0, Type { size: 17.5, weight: SEMIBOLD, color: look.title })
     say("Supported AI tools and plans", x + 64.0, FACTS + 50.0, Type { size: 13.5, weight: REGULAR, color: look.soft })
-    let notes = ["Claude Code’s status line", "Codex on this Mac", "opencode.ai, using your API key"]
-    for i in 0..core.TOOLS.len() {
-        let mid = FACTS + FIRST_FACT + FACT_STEP * i.to_f64()
-        if i > 0 { rule(x + 24.0, mid - FACT_STEP / 2.0, sources(g) - 42.0, 1.0, look) }
-        logo(core.TOOLS[i], x + 42.0, mid, 34.0, look)
-        two(x + 78.0, mid, core.TOOLS[i].name(), notes[i], look)
+    let notes = ["Claude Code on this Mac", "Codex on this Mac", "opencode.ai, using your API key", "GitHub, using its gh tool", "openrouter.ai, using your API key"]
+    let listed = listed_tools()
+    let step = std.num.min(FACT_STEP, 194.0 / listed.count.to_f64())
+    for n in 0..listed.count {
+        let i = listed.at[n]
+        let mid = FACTS + 67.0 + step * (n.to_f64() + 0.5)
+        if n > 0 { rule(x + 24.0, mid - step / 2.0, sources(g) - 42.0, 1.0, look) }
+        logo(core.TOOLS[i], x + 42.0, mid, if listed.count > 3 { 25.0 } else { 34.0 }, look)
+        if listed.count > 3 {
+            say(core.TOOLS[i].name(), x + 72.0, mid - 8.0, Type { size: 13.5, weight: MEDIUM, color: look.title })
+            say(notes[i], x + 72.0, mid + 8.0, Type { size: 11.5, weight: REGULAR, color: look.soft })
+        } else { two(x + 78.0, mid, core.TOOLS[i].name(), notes[i], look) }
         let words = source_state(s, i)
         let type = Type { size: 12.5, weight: MEDIUM, color: look.title }
         let wide = text_width(words, type) + 42.0
         let left = x + sources(g) - 18.0 - wide
-        fill(box(Rect { x: left, y: mid - 16.0, w: wide, h: 32.0 }, 16.0), ink(tint(look)))
+        fill(box(Rect { x: left, y: mid - 13.5, w: wide, h: 27.0 }, 13.5), ink(tint(look)))
         dot(left + 17.0, mid, 4.5, if words == "Connected" { LIVE } else { look.soft })
         say(words, left + 30.0, mid, type)
     }
@@ -111,7 +117,7 @@ priv fn draw_total(g: Grid, look: Look) needs { Mac, std.Unsafe } {
 
 priv fn draw_foot(g: Grid, look: Look) needs { Mac, std.Unsafe } {
     let type = Type { size: 12.0, weight: REGULAR, color: look.title }
-    let first = "Not made by or connected to Anthropic, OpenAI or OpenCode."
+    let first = "Not made by or connected to any of these companies."
     let second = "Built with love for developers"
     let one = text_width(first, type)
     let wide = one + text_width(second, type) + 58.0

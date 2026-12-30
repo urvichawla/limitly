@@ -29,7 +29,7 @@ priv fn draw_share_tool(h: core.History, tool: u64, r: Rect, most: f64, look: Lo
     logo(core.TOOLS[tool], r.x + 22.0, r.y + 22.0, 42.0, look)
     say(core.TOOLS[tool].name(), r.x + 58.0, r.y + 22.0, Type { size: 28.0, weight: MEDIUM, color: look.title })
     say(points(h.total(tool, 7)), r.x - 2.0, r.y + 92.0, Type { size: 68.0, weight: BOLD, color: look.title })
-    say("of a week’s limit used", r.x, r.y + 142.0, Type { size: 20.0, weight: REGULAR, color: look.soft })
+    say(match h.last[tool].span { .Monthly => "of a month’s limit used", .Credits => "of your credits used", .Daily => "of a day’s limit used", _ => "of a week’s limit used" }, r.x, r.y + 142.0, Type { size: 20.0, weight: REGULAR, color: look.soft })
     let plot = Rect { x: r.x, y: r.y + 174.0, w: r.w, h: 86.0 }
     let step = plot.w / 7.0
     let wide = std.num.min(44.0, step * 0.56)
@@ -47,10 +47,14 @@ priv fn draw_card(h: core.History, look: Look) needs { Mac, std.Unsafe } {
     say("Limitly", 136.0, 92.0, Type { size: 34.0, weight: SEMIBOLD, color: look.title })
     say_right("${core.short_date(h.today - 6)} – ${core.short_date(h.today)}", CARD_W - 70.0, 92.0, Type { size: 25.0, weight: REGULAR, color: look.soft })
     say("My week in AI", 67.0, 184.0, Type { size: 62.0, weight: BOLD, color: look.title })
-    let picked: [u64; 3] = [0, 0, 0]
+    let picked: [u64; 5] = [0; 5]
     let count: u64 = 0
-    for tool in 0..3 {
-        if h.total(tool, 7) <= 0.0 { continue }
+    for tool in core.TOOL_ORDER {
+        let mine = h.total(tool, 7)
+        if mine <= 0.0 { continue }
+        let better: u64 = 0
+        for other in 0..core.TOOL_COUNT { if h.total(other, 7) > mine || h.total(other, 7) == mine && other < tool { better += 1 } }
+        if better >= 3 { continue }
         picked[count] = tool
         count += 1
     }

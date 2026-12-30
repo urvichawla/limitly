@@ -1,0 +1,68 @@
+namespace app
+
+const ADD_WIDE: f64 = 480.0
+const ADD_TOP: f64 = 96.0
+const ADD_LINE: f64 = 70.0
+
+priv fn extras() -> Shown {
+    let out = Shown {}
+    for i in core.TOOL_ORDER {
+        if !core.TOOLS[i].is_extra() { continue }
+        out.at[out.count] = i
+        out.count += 1
+    }
+    out
+}
+
+pub fn can_add() -> bool needs { Mac } {
+    let more = extras()
+    for i in 0..more.count { if !is_on(core.TOOLS[more.at[i]]) { return true } }
+    false
+}
+
+priv fn add_sheet(g: Grid) -> Rect {
+    let tall = ADD_TOP + ADD_LINE * extras().count.to_f64() + 88.0
+    Rect { x: (g.w - ADD_WIDE) / 2.0, y: (g.h - tall) / 2.0 - 6.0, w: ADD_WIDE, h: tall }
+}
+
+priv fn add_spot(b: Rect, i: u64) -> Rect { Rect { x: b.x + b.w - 28.0 - 88.0, y: b.y + ADD_TOP + ADD_LINE * i.to_f64() + 20.0, w: 88.0, h: 30.0 } }
+priv fn done_spot(b: Rect) -> Rect { Rect { x: b.x + 28.0, y: b.y + b.h - 64.0, w: b.w - 56.0, h: 40.0 } }
+
+pub fn lay_out_add(view: Obj, me: Obj, g: Grid) needs { Mac } {
+    let b = add_sheet(g)
+    let more = extras()
+    for i in 0..more.count {
+        let t = core.TOOLS[more.at[i]]
+        hot(view, me, ADD_THIS + more.at[i].to_i64(), add_spot(b, i), "${if is_on(t) { "Remove" } else { "Add" }} ${t.name()}")
+    }
+    hot(view, me, MODAL_NO, done_spot(b), "Done")
+}
+
+pub fn draw_add(g: Grid, look: Look) needs { Mac, std.Unsafe } {
+    let b = add_sheet(g)
+    let more = extras()
+    draw_sheet(b, look)
+    say("Add a tool", b.x + 28.0, b.y + 38.0, Type { size: 20.0, weight: SEMIBOLD, color: look.title })
+    say("Pick the ones you use.", b.x + 28.0, b.y + 63.0, Type { size: 13.5, weight: REGULAR, color: look.soft })
+    for i in 0..more.count {
+        let t = core.TOOLS[more.at[i]]
+        let r = add_spot(b, i)
+        let mid = r.y + 15.0
+        rule(b.x + 28.0, mid - ADD_LINE / 2.0, b.w - 56.0, 1.0, look)
+        logo(t, b.x + 45.0, mid, 32.0, look)
+        say(t.name(), b.x + 76.0, mid - 10.0, Type { size: 15.0, weight: MEDIUM, color: look.title })
+        say(if t is .OpenCode { "5h, weekly and monthly limits" } else { "Credits left on your key" }, b.x + 76.0, mid + 10.0, Type { size: 12.5, weight: REGULAR, color: look.soft })
+        if is_on(t) {
+            card(r, 15.0, look)
+            say_middle("Remove", r.x + r.w / 2.0, mid, Type { size: 13.5, weight: MEDIUM, color: look.title })
+        } else { offer_button("Add", r.x, mid, look) }
+    }
+    push_button(done_spot(b), "Done", true, look)
+}
+
+pub fn draw_add_button(r: Rect, look: Look) needs { Mac, std.Unsafe } {
+    let mid = r.y + r.h / 2.0
+    card(r, r.h / 2.0, look)
+    symbol("plus", r.x + 17.0, mid, 10.5, SEMIBOLD, look.title)
+    say("Add tool", r.x + 29.0, mid, Type { size: 13.0, weight: MEDIUM, color: look.title })
+}

@@ -61,8 +61,9 @@ priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.
         popover: new_panel(me, .Popover)
         widget: new_panel(me, .Widget)
         notice: new_panel(me, .Notice)
-        readings: [waiting, waiting, waiting]
+        readings: [waiting; 5]
     })
+    keep_old_tools()
     load_past(me)
     start_motion(me)
     let s = state(me)

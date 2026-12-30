@@ -200,6 +200,7 @@ pub shareable extern service Mac {
     @objc("secondsFromGMT") fn zone_offset(z: Obj) -> i64
 
     @objc_class("NSFont") fn font_class() -> Obj
+    @objc("monospacedSystemFontOfSize:weight:") fn code_font(cls: Obj, size: f64, weight: f64) -> Obj
     @objc("monospacedDigitSystemFontOfSize:weight:") fn digit_font(cls: Obj, size: f64, weight: f64) -> Obj
     @objc_class("NSNotificationCenter") fn center_class() -> Obj
     @objc("defaultCenter") fn main_center(cls: Obj) -> Obj
@@ -264,6 +265,7 @@ pub shareable extern service Mac {
     @objc_class("NSPasteboard") fn pasteboard_class() -> Obj
     @objc("generalPasteboard") fn pasteboard(cls: Obj) -> Obj
     @objc("clearContents") fn clear_pasteboard(p: Obj) -> i64
+    @objc("setString:forType:") fn put_words(p: Obj, words: Obj, kind: Obj) -> bool
     @objc("setData:forType:") fn put_data(p: Obj, data: Obj, kind: Obj) -> bool
     @objc_class("NSBitmapImageRep") fn bitmap_class() -> Obj
     @objc("initWithCGImage:") fn init_bitmap(b: Obj, picture: Obj) -> Obj

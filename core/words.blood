@@ -69,6 +69,7 @@ pub fn reset_day(at: i64, now: i64, zone: i64) -> str {
 }
 
 pub fn reset_words(w: Window, now: i64, zone: i64) -> (str, str) {
+    if w.span is .Credits { return ("Doesn’t", "reset") }
     if w.resets_at <= 0 { return ("No reset", "time yet") }
     if w.has_reset(now) { return ("Reset", time_ago(now - w.resets_at)) }
     let left = w.resets_at - now
@@ -118,35 +119,37 @@ pub fn title(t: Tool, r: Reading) -> str {
     }
 }
 
-pub fn status_note(t: Tool, s: Status) -> str {
-    match s {
-        .Waiting => match t {
-            .Claude => "Send a message in Claude Code"
-            .Codex => "Checking…"
-            .OpenCode => "Checking…"
-        }
-        .Ready => ""
-        .NotConnected => match t {
-            .Claude => "Not connected yet"
-            .Codex => "Not connected yet"
-            .OpenCode => "Needs your API key"
-        }
-        .NotInstalled => "Not on this Mac"
-        .NoPlan => "API key, no plan limits"
-        .SignedOut => match t {
-            .Claude => "Sign in to Claude Code"
-            .Codex => "Sign in to Codex"
-            .OpenCode => "Key didn’t work"
-        }
-        .Unreachable => "Couldn’t get new numbers"
-    }
+pub fn money(dollars: f64) -> str {
+    let cents = (dollars * 100.0 + 0.5).to_i64()
+    let pad = if cents % 100 < 10 { "0" } else { "" }
+    "$$${cents / 100}.$pad${cents % 100}"
 }
 
-pub fn update_note(t: Tool) -> str {
-    match t {
-        .Claude => "  ·  Updates when you use Claude Code in the terminal"
-        .Codex => ""
-        .OpenCode => ""
+pub fn status_note(t: Tool, s: Status) -> str {
+    match s {
+        .Waiting => "Checking…"
+        .Ready => ""
+        .NotConnected => match t {
+            .OpenCode | .OpenRouter => "Needs your API key"
+            .Copilot => "Pick your plan"
+            _ => "Not connected yet"
+        }
+        .NotInstalled => if t is .Copilot { "Not connected yet" } else { "Not on this Mac" }
+        .NoPlan => match t {
+            .OpenCode => "This key has no Go plan"
+            .Copilot => "No paid Copilot plan found"
+            .OpenRouter => "This key has no limit"
+            _ => "API key, no plan limits"
+        }
+        .SignedOut => match t {
+            .Claude => "Sign in to see your limits"
+            .Codex => "Sign in to Codex"
+            .Copilot => "Sign in to GitHub"
+            .OpenCode | .OpenRouter => "Key didn’t work"
+        }
+        .SigningIn => "Finish signing in from your browser"
+        .NeedsAccess => "Needs your permission"
+        .Unreachable => "Couldn’t get new numbers"
     }
 }
 
@@ -154,16 +157,18 @@ pub fn setup_note(t: Tool, s: Status) -> str {
     match s {
         .NotConnected => match t {
             .Claude => "See your 5h session and weekly limits"
-            .Codex => "Not connected yet"
+            .Copilot => "Pick your plan to see your monthly credits"
             .OpenCode => "Add your API key to see your limits"
+            .OpenRouter => "Add your API key to see your credits"
+            .Codex => "Not connected yet"
         }
-        .NotInstalled => "Install ${t.name()} to see its limits"
-        .Waiting => match t {
-            .Claude => "Send a message in Claude Code in the terminal to see your limits"
-            .Codex => "Checking…"
-            .OpenCode => "Checking…"
+        .NotInstalled => if t is .Copilot { "See your monthly credits" } else { "Install ${t.name()} and sign in to see its limits" }
+        .NeedsAccess => "Let Limitly see how many credits you’ve used"
+        .NoPlan => match t {
+            .Claude | .Codex => "Signed in with an API key, so there are no plan limits"
+            .OpenRouter => "Set a credit limit on this key to track it"
+            _ => status_note(t, s)
         }
-        .NoPlan => "Signed in with an API key, so there are no plan limits"
         _ => status_note(t, s)
     }
 }

@@ -10,8 +10,8 @@ pub struct State {
     widget: Obj
     notice: Obj
     dashboard: Option<Obj> = .None
-    readings: [core.Reading; 3]
-    busy: [bool; 3] = [false, false, false]
+    readings: [core.Reading; 5]
+    busy: [bool; 5] = [false; 5]
     page: Page = .Overview
     quick: bool = false
     arrow: f64 = 88.0
@@ -22,9 +22,12 @@ pub struct State {
     zone: i64 = 0
     modal: Modal = .None
     shared: Shared = .Nothing
+    copied: u64 = 0
+    key_tool: u64 = 2
     shortcut: bool = false
     closed_at: i64 = 0
     refreshed_at: i64 = 0
+    asked_at: i64 = 0
 }
 
 priv fn cell(me: Obj) -> std.ffi.MutPtr<State> needs { Mac, std.Unsafe } { std.ffi.MutPtr.from_raw<State>(Mac.room(me)) }
@@ -57,6 +60,9 @@ pub const LIMIT_ALERTS: str = "limitAlerts"
 pub const SHOW_WIDGET: str = "showWidget"
 pub const RANGE: str = "range"
 pub const EVERY: str = "refreshMinutes"
+pub const LEVEL: str = "alertAt"
+pub const LEVELS: [i64; 4] = [50, 70, 80, 90]
+pub const COPILOT_PLAN: str = "copilotPlan"
 pub const THEME: str = "appearance"
 pub const THEMES: [str; 3] = ["System", "Light", "Dark"]
 
@@ -84,18 +90,39 @@ pub fn tool_key(t: core.Tool) -> str {
         .Claude => "claude"
         .Codex => "codex"
         .OpenCode => "opencode"
+        .Copilot => "copilot"
+        .OpenRouter => "openrouter"
     }
 }
 
-pub fn is_on(t: core.Tool) -> bool needs { Mac } { setting(tool_key(t)) != .Off }
+pub fn is_on(t: core.Tool) -> bool needs { Mac } { if t.is_extra() { setting(tool_key(t)) == .On } else { setting(tool_key(t)) != .Off } }
+
+pub fn alert_level() -> i64 needs { Mac } {
+    let n = number(LEVEL)
+    if n <= 0 { LEVELS[2] } else { n }
+}
+
+pub fn keep_old_tools() needs { Mac, std.Unsafe } {
+    if setting(tool_key(.OpenCode)) == .Unset { set_setting(tool_key(.OpenCode), read_key(.OpenCode) is .Some(_)) }
+}
 
 @derive(Copy)
-pub struct Shown { count: u64 = 0, at: [u64; 3] = [0, 0, 0] }
+pub struct Shown { count: u64 = 0, at: [u64; 5] = [0; 5] }
 
 pub fn shown_tools() -> Shown needs { Mac } {
     let out = Shown {}
-    for i in 0..core.TOOLS.len() {
+    for i in core.TOOL_ORDER {
         if !is_on(core.TOOLS[i]) { continue }
+        out.at[out.count] = i
+        out.count += 1
+    }
+    out
+}
+
+pub fn listed_tools() -> Shown needs { Mac } {
+    let out = Shown {}
+    for i in core.TOOL_ORDER {
+        if core.TOOLS[i].is_extra() && !is_on(core.TOOLS[i]) { continue }
         out.at[out.count] = i
         out.count += 1
     }
@@ -107,8 +134,9 @@ pub fn active_key(t: core.Tool) -> str { "${tool_key(t)}ActiveAt" }
 pub fn offer(t: core.Tool, s: core.Status) -> str {
     match s {
         .NotConnected => "Connect"
-        .NotInstalled => "Install"
-        .SignedOut => if t is .OpenCode { "Fix key" } else { "" }
+        .NotInstalled => if t is .Copilot { "Connect" } else { "Install" }
+        .NeedsAccess => "Allow"
+        .SignedOut => if t.is_extra() { "Fix key" } else { "Sign in" }
         _ => ""
     }
 }

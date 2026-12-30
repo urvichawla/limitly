@@ -54,13 +54,29 @@ pub fn status_line(r: Reading, now: i64) -> str {
 }
 
 pub fn read_claude(home: str) -> Reading needs { std.sys.Fs } {
-    let connected = is_connected(home)
+    let link = claude_link(home)
+    if link is .None { return Reading.of(.NotConnected, 0) }
+    let connected = link is .Ours
     try {
         let r = decode_claude(std.sys.Fs.read(claude_file(home))?)?
         if connected || r.count > 0 { r } else { Reading.of(.NotConnected, 0) }
     } catch {
         std.sys.IoError { .. } | std.json.Bad { .. } => Reading.of(if connected { .Waiting } else { .NotConnected }, 0)
     }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Link { None, Ours, Other }
+
+pub fn claude_link(home: str) -> Link needs { std.sys.Fs } {
+    try {
+        let path = claude_settings(home)
+        if !std.sys.Fs.exists(path)? { return .None }
+        let words = std.sys.Fs.read_text(path)?
+        if words.contains(HOOK) { return .Ours }
+        if words.trim().is_empty() || std.json.Cursor.new(words).get_field("statusLine")? is .None { return .None }
+        .Other
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .Other }
 }
 
 pub fn is_connected(home: str) -> bool needs { std.sys.Fs } {

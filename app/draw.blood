@@ -56,6 +56,14 @@ priv fn put_text(s: str, x: f64, y: f64, t: Type, shift: f64) needs { Mac, std.U
 
 pub fn say(s: str, x: f64, y: f64, t: Type) needs { Mac, std.Unsafe } { put_text(s, x, y, t, 0.0) }
 
+pub fn say_code(s: str, x: f64, y: f64, size: f64, color: u32) needs { Mac, std.Unsafe } {
+    let d = Mac.dictionary(Mac.dictionary_class())
+    Mac.put(d, Mac.code_font(Mac.font_class(), size, REGULAR), Mac.font_key().read())
+    Mac.put(d, ink(color), Mac.color_key().read())
+    let words = text(s)
+    Mac.draw_text(words, Point { x, y: y - Mac.text_size(words, d).h / 2.0 }, d)
+}
+
 pub fn say_right(s: str, x: f64, y: f64, t: Type) needs { Mac, std.Unsafe } { put_text(s, x, y, t, 1.0) }
 
 pub fn say_middle(s: str, x: f64, y: f64, t: Type) needs { Mac, std.Unsafe } { put_text(s, x, y, t, 0.5) }
@@ -157,18 +165,19 @@ pub fn logo(t: core.Tool, x: f64, y: f64, size: f64, look: Look) needs { Mac } {
         stroke(around(x, y, size * 0.19), ink(WHITE), size * 0.115)
         return
     }
-    glyph(tool_key(t), x, y, size, if t is .Claude { ORANGE } else { look.title })
+    glyph(tool_key(t), x, y, if t is .Copilot | .OpenRouter { size * 0.94 } else { size }, if t is .Claude { ORANGE } else { look.title })
 }
 
-pub fn ring(x: f64, y: f64, r: f64, shown: f64, look: Look) needs { Mac } {
+pub fn ring(x: f64, y: f64, r: f64, shown: f64, look: Look) needs { Mac } { gauge(x, y, r, 6.5, shown, look.title, look) }
+
+pub fn gauge(x: f64, y: f64, r: f64, width: f64, shown: f64, color: u32, look: Look) needs { Mac } {
     let used = std.num.clamp(shown, 0.0, 100.0)
-    let width = 6.5
     stroke(around(x, y, r), ink(look.track), width)
     if used < 0.4 { return }
     let p = Mac.new_path(Mac.path_class())
     Mac.arc(p, Point { x, y }, r, -90.0, -90.0 + 3.6 * used)
     Mac.line_cap(p, ROUND)
-    stroke(p, ink(look.title), width)
+    stroke(p, ink(color), width)
 }
 
 pub fn offer_button(label: str, x: f64, y: f64, look: Look) needs { Mac, std.Unsafe } {

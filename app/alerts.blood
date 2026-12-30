@@ -2,13 +2,35 @@ namespace app
 
 const ALMOST: f64 = 80.0
 const STALE: i64 = 86_400
-const SPANS: [core.Span; 4] = [.FiveHour, .Weekly, .Monthly, .Other]
+const SPANS: [core.Span; 10] = [.FiveHour, .Weekly, .Monthly, .Other, .Daily, .Credits, .WeeklyOf(.Fable), .WeeklyOf(.Opus), .WeeklyOf(.Sonnet), .WeeklyOf(.Haiku)]
+const SAME: i64 = 600
 
 priv fn back_key(index: u64, kind: u64) -> str { "${tool_key(core.TOOLS[index])}BackAt$kind" }
 
-pub fn alert_if_low(me: Obj, index: u64, fresh: core.Reading, last: core.Reading) needs { Mac, std.Unsafe, std.sys.Clock } {
-    if setting(LIMIT_ALERTS) == .Off { return }
-    if fresh.new_low(last, now()) is .Some(w) { show_notice(me, index, w, .Low) }
+pub fn alert_if_low(me: Obj, index: u64, fresh: core.Reading, last: core.Reading) -> bool needs { Mac, std.Unsafe, std.sys.Clock } {
+    if setting(LIMIT_ALERTS) == .Off { return false }
+    let .Some(w) = fresh.new_low(last, (100 - alert_level()).to_u64(), now()) else { return false }
+    show_notice(me, index, w, .Low)
+    true
+}
+
+priv fn fast_key(index: u64, kind: u64) -> str { "${tool_key(core.TOOLS[index])}FastFor$kind" }
+
+pub fn alert_if_fast(me: Obj, index: u64, r: core.Reading) needs { Mac, std.Unsafe, std.sys.Clock } {
+    if setting(LIMIT_ALERTS) == .Off || !(r.status is .Ready) { return }
+    let at = now()
+    for i in 0..r.count {
+        let w = r.windows[i]
+        if !w.too_fast(at) || w.used_percent(at).to_i64() >= alert_level() { continue }
+        for kind in 0..SPANS.len() {
+            if SPANS[kind] != w.span { continue }
+            let told = number(fast_key(index, kind))
+            if w.resets_at - told < SAME { continue }
+            set_number(fast_key(index, kind), w.resets_at)
+            show_notice(me, index, w, .Fast)
+            return
+        }
+    }
 }
 
 pub fn watch_resets(index: u64, r: core.Reading) needs { Mac, std.sys.Clock } {
@@ -20,7 +42,7 @@ pub fn watch_resets(index: u64, r: core.Reading) needs { Mac, std.sys.Clock } {
 }
 
 priv fn is_blocked(r: core.Reading, span: core.Span, at: i64) -> bool {
-    for i in 0..r.count { if r.windows[i].span != span && r.windows[i].left(at) == 0 { return true } }
+    for i in 0..r.count { if r.windows[i].span != span && r.windows[i].is_whole() && r.windows[i].left(at) == 0 { return true } }
     false
 }
 

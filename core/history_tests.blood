@@ -69,3 +69,11 @@ test "the most urgent limit comes first" {
     let .Some(w) = r.tightest_window(START) else { assert false; return }
     assert w.span is .FiveHour
 }
+
+test "chart scale always fits the busiest day" {
+    assert scale_top(0.0) == 4.0
+    assert scale_top(4.0) == 4.0
+    assert scale_top(17.4) == 20.0
+    assert scale_top(61.0) == 100.0
+    assert scale_top(130.0) == 130.0
+}

@@ -1,0 +1,55 @@
+namespace core
+
+const KEY_URL: str = "https://openrouter.ai/api/v1/key"
+const CREDITS_URL: str = "https://openrouter.ai/api/v1/credits"
+
+priv fn next_limit(kind: str, now: i64) -> (Span, i64) {
+    let today = now / DAY
+    match kind {
+        "daily" => (.Daily, (today + 1) * DAY)
+        "weekly" => (.Weekly, (today + 7 - (today + 3) % 7) * DAY)
+        "monthly" => (.Monthly, next_month(now))
+        _ => (.Credits, 0)
+    }
+}
+
+priv fn part_used(used: f64, room: f64) -> f64 { if room <= 0.0 { 100.0 } else { std.num.clamp(used / room * 100.0, 0.0, 100.0) } }
+
+pub fn decode_router_key(body: str, status: u64, now: i64) -> Reading fails { std.json.Bad } {
+    if status == 401 || status == 403 { return Reading.of(.SignedOut, now) }
+    if status != 200 { return Reading.of(.Unreachable, now) }
+    let data = std.json.Cursor.new(body).field("data")?
+    let room = data.f64_or("limit", -1.0)?
+    if room < 0.0 { return Reading.of(.NoPlan, now) }
+    let left = std.num.max(0.0, data.f64_or("limit_remaining", room)?)
+    let (span, resets_at) = next_limit(data.opt_str("limit_reset")? ?? "", now)
+    let r = Reading.of(.Ready, now)
+    r.dollars = left
+    r.push(Window { span, used: part_used(room - left, room), resets_at })
+    r
+}
+
+pub fn decode_router_credits(body: str, status: u64, now: i64) -> Reading fails { std.json.Bad } {
+    if status == 401 || status == 403 { return Reading.of(.NoPlan, now) }
+    if status != 200 { return Reading.of(.Unreachable, now) }
+    let data = std.json.Cursor.new(body).field("data")?
+    let bought = data.f64_or("total_credits", 0.0)?
+    let used = data.f64_or("total_usage", 0.0)?
+    let r = Reading.of(.Ready, now)
+    r.dollars = std.num.max(0.0, bought - used)
+    r.push(Window { span: .Credits, used: part_used(used, bought), resets_at: 0 })
+    r
+}
+
+pub fn fetch_openrouter(home: str, key: str, now: i64) -> Reading needs { std.sys.Process } {
+    if !is_key(key) { return Reading.of(.SignedOut, now) }
+    try {
+        let first = get_with_key(home, KEY_URL, key)?
+        let r = decode_router_key(first.body, first.status, now)?
+        if !(r.status is .NoPlan) { return r }
+        let second = get_with_key(home, CREDITS_URL, key)?
+        decode_router_credits(second.body, second.status, now)?
+    } catch {
+        std.sys.IoError { .. } | std.json.Bad { .. } => Reading.of(.Unreachable, now)
+    }
+}

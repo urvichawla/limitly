@@ -79,6 +79,26 @@ test "claude: connect, read and disconnect on disk"() {
     }
 }
 
+test "claude: old numbers go away once the status line is gone"() {
+    provide { std.sys.MemFs } {
+        let saved = Reading.of(.Ready, NOW)
+        saved.push(Window { span: .Weekly, used: 2.0, resets_at: NOW + 100 })
+        std.sys.Fs.make_dir_all("/h/.claude")?
+        std.sys.Fs.make_dir_all(data_dir("/h"))?
+        std.sys.write_text(claude_file("/h"), encode_claude(saved))?
+        assert claude_link("/h") is .None
+        assert read_claude("/h").status is .NotConnected
+        connect_claude("/h", "/A/limitly-statusline")?
+        assert claude_link("/h") is .Ours
+        assert read_claude("/h").count == 1
+        disconnect_claude("/h", "/A/limitly-statusline")?
+        assert read_claude("/h").status is .NotConnected
+        std.sys.write_text("/h/.claude/settings.json", "{\"statusLine\":{\"type\":\"command\",\"command\":\"mine.sh\"}}")?
+        assert claude_link("/h") is .Other
+        assert read_claude("/h").count == 1
+    }
+}
+
 test "codex: windows, sign-in and other errors"() {
     let r = decode_codex("{\"id\":1,\"result\":{\"rateLimits\":{\"limitId\":\"codex\",\"primary\":{\"usedPercent\":61,\"windowDurationMins\":300,\"resetsAt\":1800003600},\"secondary\":{\"usedPercent\":12,\"windowDurationMins\":10080,\"resetsAt\":1800300000}}}}", NOW)?
     assert r.count == 2
@@ -97,6 +117,7 @@ test "opencode: the documented answer"() {
     assert r.windows[0].resets_at == 1_795_273_200
     assert r.tightest(1_795_270_000) == Option.Some(0u64)
     assert decode_opencode("", 401, NOW)?.status is .SignedOut
+    assert decode_opencode("", 403, NOW)?.status is .NoPlan
     assert decode_opencode("", 500, NOW)?.status is .Unreachable
     assert parse_time("1970-01-01T00:00:00Z")? == 0
     assert parse_time("2024-02-29T12:30:15.000Z")? == 1_709_209_815
@@ -116,11 +137,11 @@ fn at(used: f64) -> Reading {
 }
 
 test "alerts once when a limit drops past 20% or 5%" {
-    assert at(79.0).new_low(at(70.0), NOW) is .None
-    assert at(82.0).new_low(at(79.0), NOW) is .Some(_)
-    assert at(90.0).new_low(at(82.0), NOW) is .None
-    assert at(96.0).new_low(at(90.0), NOW) is .Some(_)
-    assert at(82.0).new_low(Reading.of(.Waiting, 0), NOW) is .None
+    assert at(79.0).new_low(at(70.0), LOW, NOW) is .None
+    assert at(82.0).new_low(at(79.0), LOW, NOW) is .Some(_)
+    assert at(90.0).new_low(at(82.0), LOW, NOW) is .None
+    assert at(96.0).new_low(at(90.0), LOW, NOW) is .Some(_)
+    assert at(82.0).new_low(Reading.of(.Waiting, 0), LOW, NOW) is .None
 }
 
 test "dates and clocks are local" {
@@ -200,4 +221,52 @@ test "a nearly full limit says so in words" {
     assert Window { used: 100.0, ..w }.warning(soon) == ""
     assert reset_line(w, NOW, 0) == "2h 14m left"
     assert reset_line(Window { resets_at: 0, ..w }, NOW, 0) == "5h session"
+}
+
+priv fn week_at(used: f64, left: i64) -> Reading {
+    let r = Reading.of(.Ready, NOW)
+    r.push(Window { span: .Weekly, used, resets_at: NOW + left })
+    r
+}
+
+test "alerts: your own level, and going too fast"() {
+    assert week_at(52.0, 1_000).new_low(week_at(48.0, 1_000), 50, NOW) is .Some(_)
+    assert week_at(82.0, 1_000).new_low(week_at(79.0, 1_000), 10, NOW) is .None
+    assert week_at(60.0, 5 * 86_400).windows[0].too_fast(NOW)
+    assert !week_at(20.0, 6 * 86_400).windows[0].too_fast(NOW)
+    assert !week_at(60.0, 2 * 86_400).windows[0].too_fast(NOW)
+}
+
+test "claude: one model’s limit is shown but never leads"() {
+    let r = decode_usage("Current week (all models): 4% used · resets Jan 1 at 7pm (UTC)\nCurrent week (Sonnet only): 20% used\nCurrent week (Fable): 99% used · resets Jan 1 at 7pm (UTC)\nCurrent week (New): 5% used", NOW)
+    assert r.count == 2
+    assert r.windows[1].span == Span.WeeklyOf(.Fable)
+    assert r.windows[1].span.name() == "Fable weekly"
+    assert r.tightest(NOW) == Option.Some(96u64)
+    let .Some(w) = r.fullest(NOW) else { assert false; return }
+    assert w.span is .Weekly
+}
+
+test "copilot: credits against the plan, and what is missing"() {
+    let now: i64 = 1_798_588_800
+    let ok = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, user\r\n\r\n{\"user\":\"a\",\"usageItems\":[{\"grossAmount\":3.0,\"netAmount\":0},{\"grossAmount\":0.75}]}"
+    let r = decode_copilot(ok, 0, now)?
+    assert r.windows[0] == Window { span: .Monthly, used: 25.0, resets_at: 1_798_761_600 }
+    assert decode_copilot("HTTP/2.0 404 Not Found\r\nX-Oauth-Scopes: repo, read:user\r\n\r\n{}", 0, now)?.status is .NeedsAccess
+    assert decode_copilot("HTTP/2.0 404 Not Found\r\nX-Oauth-Scopes: repo, user\r\n\r\n{}", 0, now)?.status is .NoPlan
+    assert decode_copilot("HTTP/2.0 401 Unauthorized\r\n\r\n{}", 0, now)?.status is .SignedOut
+    assert decode_copilot("", 0, now)?.status is .Unreachable
+}
+
+test "openrouter: key limits, credits and bad keys"() {
+    let now: i64 = 1_798_588_800
+    let weekly = decode_router_key("{\"data\":{\"limit\":10,\"limit_remaining\":7.5,\"limit_reset\":\"weekly\"}}", 200, now)?
+    assert weekly.windows[0] == Window { span: .Weekly, used: 25.0, resets_at: 1_799_020_800 }
+    assert money(weekly.dollars) == "$$7.50"
+    assert decode_router_key("{\"data\":{\"limit\":null,\"limit_remaining\":null,\"limit_reset\":null}}", 200, now)?.status is .NoPlan
+    assert decode_router_key("", 401, now)?.status is .SignedOut
+    let credits = decode_router_credits("{\"data\":{\"total_credits\":20,\"total_usage\":14.95}}", 200, now)?
+    assert money(credits.dollars) == "$$5.05"
+    assert credits.windows[0].span is .Credits
+    assert decode_router_credits("", 403, now)?.status is .NoPlan
 }

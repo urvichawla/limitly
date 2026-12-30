@@ -11,7 +11,7 @@ const BAR_WIDE: f64 = 4.0
 const BAR_TALL: f64 = 14.0
 
 @derive(Copy)
-struct Badge { used: Option<u64>, open: bool, kind: u64, right: bool, tools: u64 = 0, levels: [f64; 3] = [0.0, 0.0, 0.0] }
+struct Badge { used: Option<u64>, open: bool, kind: u64, right: bool, tools: u64 = 0, levels: [f64; 5] = [0.0; 5] }
 
 priv fn label(used: u64) -> Type { Type { size: 13.0, weight: if used >= 80 { BOLD } else { MEDIUM }, color: BLACK } }
 

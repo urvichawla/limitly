@@ -1,0 +1,154 @@
+namespace core
+
+const MONTH_DAYS: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+const ANSWER_WAIT: u64 = 25
+const LOGIN_WAIT: u64 = 240
+
+pub fn leading_number(s: str) -> i64 {
+    let end: u64 = 0
+    while end < s.len() && s.byte(end) >= '0' && s.byte(end) <= '9' { end += 1 }
+    std.num.parse_i64(s[0..end]) ?? -1
+}
+
+priv fn seconds_of(clock: str) -> i64 {
+    let words = clock.trim()
+    let late = words.ends_with("pm")
+    if !late && !words.ends_with("am") { return -1 }
+    let digits = words[0..words.len() - 2].clone()
+    let parts = digits.split(":")
+    let hour = leading_number(parts[0])
+    let minute = if parts.len() > 1 { leading_number(parts[1]) } else { 0 }
+    if hour < 1 || hour > 12 || minute < 0 || minute > 59 { return -1 }
+    (hour % 12 + if late { 12 } else { 0 }) * HOUR + minute * MINUTE
+}
+
+priv fn is_leap(year: i64) -> bool { year % 4 == 0 && year % 100 != 0 || year % 400 == 0 }
+
+pub fn day_number(year: i64, month: u64, day: i64) -> i64 {
+    let past = year - 1
+    let leaps = past / 4 - past / 100 + past / 400 - 477
+    let extra = if month > 1 && is_leap(year) { 1 } else { 0 }
+    (year - 1970) * 365 + leaps + MONTH_DAYS[month] + extra + day - 1
+}
+
+pub fn year_of(now: i64) -> i64 {
+    let year: i64 = 1970
+    while day_number(year + 1, 0, 1) * DAY <= now { year += 1 }
+    year
+}
+
+pub fn reset_time(words: str, now: i64) -> i64 {
+    let zone = words.find(" (") ?? words.len()
+    let text = words[0..zone].trim().clone()
+    let at = text.find(" at ") ?? 0
+    if at == 0 {
+        let clock = seconds_of(text)
+        if clock < 0 { return 0 }
+        let today = now / DAY * DAY + clock
+        return if today > now { today } else { today + DAY }
+    }
+    let clock = seconds_of(text[at + 4..text.len()])
+    let date = text[0..at].clone().replace(",", "")
+    let parts = date.split(" ")
+    if clock < 0 || parts.len() < 2 { return 0 }
+    let day = leading_number(parts[1])
+    if day < 1 || day > 31 { return 0 }
+    for m in 0..MONTHS.len() {
+        if MONTHS[m] != parts[0] { continue }
+        if parts.len() > 2 { return day_number(leading_number(parts[2]), m, day) * DAY + clock }
+        let year = year_of(now)
+        let this = day_number(year, m, day) * DAY + clock
+        return if this > now - DAY { this } else { day_number(year + 1, m, day) * DAY + clock }
+    }
+    0
+}
+
+priv fn usage_window(line: str, span: Span, now: i64) -> Option<Window> {
+    let colon = line.find(": ") ?? 0
+    let percent = line.find("% used") ?? 0
+    if colon == 0 || percent < colon + 2 { return .None }
+    let used = std.num.parse_f64(line[colon + 2..percent]) ?? -1.0
+    if used < 0.0 { return .None }
+    let from = line.find("resets ") ?? line.len()
+    let resets_at = if from == line.len() { 0 } else { reset_time(line[from + 7..line.len()], now) }
+    .Some(Window { span, used, resets_at })
+}
+
+pub fn decode_usage(answer: str, now: i64) -> Reading {
+    let r = Reading.of(.Ready, now)
+    for line in answer.lines() {
+        let span: Span = if line.starts_with("Current session") { .FiveHour } else if line.starts_with("Current week (all models)") { .Weekly } else { continue }
+        if usage_window(line, span, now) is .Some(w) { r.push(w) }
+    }
+    if r.count == 0 { return Reading.of(.Unreachable, now) }
+    let model: Option<Window> = .None
+    for line in answer.lines() {
+        for m in MODELS {
+            if !line.starts_with("Current week (${m.name()}") { continue }
+            let .Some(w) = usage_window(line, .WeeklyOf(m), now) else { continue }
+            if model is .Some(other) && other.used >= w.used { continue }
+            model = .Some(w)
+        }
+    }
+    if model is .Some(w) { r.push(w) }
+    r
+}
+
+priv fn newest_in(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let best: Option<str> = .None
+    let top: i64 = -1
+    for v in std.sys.Fs.list(dir) ?? [] {
+        let rank: i64 = 0
+        for part in v.name.split(".") { rank = rank * 10_000 + std.num.max(leading_number(part), 0) }
+        for path in ["$dir/${v.name}/claude.app/Contents/MacOS/claude", "$dir/${v.name}/claude"] {
+            if rank > top && (std.sys.Fs.exists(path) ?? false) { top = rank; best = .Some(path.clone()) }
+        }
+        for inner in std.sys.Fs.list("$dir/${v.name}") ?? [] {
+            let path = "$dir/${v.name}/${inner.name}/claude.app/Contents/MacOS/claude"
+            if rank > top && (std.sys.Fs.exists(path) ?? false) { top = rank; best = .Some(path) }
+        }
+    }
+    best
+}
+
+pub fn find_claude(home: str) -> Option<str> needs { std.sys.Fs } {
+    if find_program(home, "claude") is .Some(path) { return .Some(path) }
+    newest_in("$home/Library/Application Support/Claude/claude-code")
+}
+
+priv fn run_claude(home: str, user: str, program: str, args: Vec<str>, wait: u64) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    run_program(home, program, ["USER=$user", "TZ=UTC", "DISABLE_AUTOUPDATER=1"], args, wait)?.text
+}
+
+pub fn ask_claude(home: str, user: str, program: str, now: i64) -> Reading needs { std.sys.Fs, std.sys.Process } {
+    try {
+        let answer = run_claude(home, user, program, ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""], ANSWER_WAIT)?
+        let r = decode_usage(answer, now)
+        if r.count > 0 { return r }
+        let who = std.json.Cursor.new(run_claude(home, user, program, ["auth", "status"], ANSWER_WAIT)?)
+        let method = who.opt_str("authMethod")? ?? ""
+        if method == "none" { return Reading.of(.SignedOut, now) }
+        Reading.of(if method.is_empty() || method == "claude.ai" { .Unreachable } else { .NoPlan }, now)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => Reading.of(.Unreachable, now)
+    }
+}
+
+pub fn sign_in_claude(home: str, user: str, program: str) needs { std.sys.Fs, std.sys.Process } {
+    let _: Option<str> = try run_claude(home, user, program, ["auth", "login", "--claudeai"], LOGIN_WAIT)
+}
+
+pub fn sign_in_codex(home: str, user: str, program: str) needs { std.sys.Fs, std.sys.Process } {
+    let _: Option<Answer> = try run_program(home, program, ["USER=$user"], ["login"], LOGIN_WAIT)
+}
+
+pub fn fetch_claude(home: str, user: str, now: i64) -> Reading needs { std.sys.Fs, std.sys.Process } {
+    let saved = read_claude(home)
+    let .Some(program) = find_claude(home) else {
+        return if saved.count > 0 { saved } else { Reading.of(.NotInstalled, now) }
+    }
+    let r = ask_claude(home, user, program, now)
+    if r.count == 0 && saved.count > 0 { return saved }
+    if r.status is .Unreachable && saved.status is .NotConnected { return Reading.of(.NotConnected, now) }
+    r
+}

@@ -34,3 +34,53 @@ test "codex: a server that quits or talks nonsense"() {
         assert fake_codex("read x\necho nonsense\n")?.status is .Unreachable
     }
 }
+
+priv fn fake_claude(script: str) -> Reading needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = dir.join("claude")?
+    std.sys.write_text(path, "#!/bin/sh\n$script")?
+    let chmod = std.sys.command("/bin/chmod")
+    std.sys.arg(mut chmod, "755")
+    std.sys.arg(mut chmod, path)
+    let _ = std.sys.Process.run_status(chmod)?
+    ask_claude(dir.join("home")?, "me", path, 1_800_000_000)
+}
+
+test "claude: asks for limits by itself"() {
+    provide { std.sys.Host } {
+        let r = fake_claude("""
+            [ "$$TZ" = UTC ] && [ "$$USER" = me ] && [ "$$1 $$2" = "-p /usage" ] || exit 1
+            echo 'You are currently using your subscription'
+            echo
+            echo 'Current session: 12% used · resets 11am (UTC)'
+            echo 'Current week (all models): 4% used · day 5 of 7 · resets Jan 17 at 7:30pm (UTC)'
+            echo 'Current week (Fable): 90% used · resets Jan 17 at 7:30pm (UTC)'
+            """)?
+        assert r.status is .Ready
+        assert r.count == 3
+        assert r.windows[2].span == Span.WeeklyOf(.Fable)
+        assert r.windows[0] == Window { span: .FiveHour, used: 12.0, resets_at: 1_800_010_800 }
+        assert r.windows[1] == Window { span: .Weekly, used: 4.0, resets_at: 1_800_214_200 }
+    }
+}
+
+test "claude: signed out, API key, offline and broken"() {
+    provide { std.sys.Host } {
+        assert fake_claude("[ $$1 = auth ] && echo '{\"authMethod\":\"none\"}' || echo 'Estimated cost: 0'\n")?.status is .SignedOut
+        assert fake_claude("[ $$1 = auth ] && echo '{\"authMethod\":\"api_key\"}' || echo 'Estimated cost: 0'\n")?.status is .NoPlan
+        assert fake_claude("[ $$1 = auth ] && echo '{\"authMethod\":\"claude.ai\"}' || echo 'You are using your subscription'\n")?.status is .Unreachable
+        assert fake_claude("exit 1\n")?.status is .Unreachable
+    }
+}
+
+test "claude: reads every kind of reset time"() {
+    let now: i64 = 1_798_588_800
+    assert reset_time("Jan 1, 2027 at 7pm (UTC)", now) == 1_798_830_000
+    assert reset_time("Jan 1 at 7pm (UTC)", now) == 1_798_830_000
+    assert reset_time("Mar 1, 2028 at 12am (UTC)", now) == 1_835_481_600
+    assert reset_time("8:05am (UTC)", now) == 1_798_588_800 + 8 * 3_600 + 300
+    assert reset_time("12:30am", now + 7_200) == 1_798_588_800 + 86_400 + 1_800
+    assert reset_time("soon", now) == 0
+    assert reset_time("Foo 9 at 7pm", now) == 0
+}

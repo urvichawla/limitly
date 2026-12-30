@@ -2,7 +2,7 @@
 
 # Limitly
 
-A tiny Mac menu bar app that shows how much of your Claude, Codex and OpenCode Go limits you've used.
+A tiny Mac menu bar app that shows how much of your Claude, Codex, GitHub Copilot, OpenCode Go and OpenRouter limits you've used.
 
 Usually you find out about a limit when you hit it, halfway through something. Limitly tells you before that.
 
@@ -13,14 +13,17 @@ Usually you find out about a limit when you hit it, halfway through something. L
 ## What it does
 
 - Shows your fullest limit in the menu bar. Click it to see every tool.
-- Tells you if you'll run out before the reset, going by your speed so far.
+- Warns you if you're going too fast and will run out before the reset.
+- Shows Claude's weekly limit for single models too, like Fable.
 - Suggests which tool to use next when one is almost full.
-- Alerts you at 80%, 95% and 100%, and again when a nearly full limit resets.
+- Alerts you at 50, 70, 80 or 90%, you pick, then at 95% and 100%. It tells you again when a nearly full limit resets.
 - Keeps 30 days of history on your Mac.
 - Turns your week into a picture you can post.
 - Opens from anywhere with `⌃⌥L`.
 
 There's also a small floating widget, a light and a dark look, and three menu bar styles.
+
+<img src="assets/dashboard.png" width="720" alt="Limitly's Dashboard page, with every limit and a chart of the last 7 days">
 
 <img src="assets/alert.png" width="372" alt="An alert: Claude is almost out, use Codex next">
 
@@ -43,22 +46,28 @@ Measured on an Apple silicon Mac with macOS 26.6. It goes higher for a moment wh
 
 | Tool | Limits | Where the numbers come from |
 |---|---|---|
-| Claude Pro, Max and Ultra | 5-hour, weekly | Claude Code's [status line](https://code.claude.com/docs/en/statusline) |
+| Claude Pro, Max and Ultra | 5-hour, weekly, weekly per model | Claude Code's own `/usage` command |
 | Codex | Whatever your plan has | Codex's own `codex app-server` |
+| GitHub Copilot Pro, Pro+ and Max | Monthly credits | GitHub's [billing API](https://docs.github.com/en/rest/billing/usage), through its `gh` tool |
 | OpenCode Go | 5-hour, weekly, monthly | OpenCode's [usage endpoint](https://opencode.ai/docs/console/go/) |
+| OpenRouter | Credits, or the limit on your key | OpenRouter's [key endpoint](https://openrouter.ai/docs/api-reference/limits) |
+
+Claude, Codex and Copilot are there from the start. The other two are under **Add tool**.
 
 Good to know:
 
-- Claude's numbers cover your whole account, but only update while you use Claude Code in the terminal.
+- Claude's numbers cover your whole account. You need Claude Code on your Mac and signed in, but you don't have to keep it open.
+- Copilot needs `gh` with GitHub's "user" permission. GitHub has no smaller one for this. Limitly shows you the command and you run it yourself.
+- GitHub shares what you've used, not how much you get, so you pick your Copilot plan. Free, Student and company plans don't work yet.
 - API keys don't have plan limits, so there's nothing to show for them.
-- I've used it with a real Claude plan. Codex and OpenCode Go are built from their docs and still need testing on real accounts. If something looks off, please open an issue.
+- I've used it with a real Claude plan. The other four are built from their docs and still need testing on real accounts. If something looks off, please open an issue.
 
 ## Is it safe?
 
-- It never reads your Claude or Codex login, your cookies or your chats.
+- It never reads your Claude, Codex or GitHub login, your cookies or your chats. It asks their own tools for the numbers.
 - No tracking and no account. Your history is one small file in `~/Library/Application Support/Limitly`.
-- Your OpenCode key stays in the Mac's Keychain and is only sent to `opencode.ai`.
-- It edits one file, and only after you click **Connect**. It adds a `statusLine` entry to `~/.claude/settings.json` and saves a copy of the old file first. Turn Claude off in Settings and the entry is removed.
+- Your API keys stay in the Mac's Keychain. The OpenCode key is only sent to `opencode.ai`, and the OpenRouter key only to `openrouter.ai`.
+- Normally it doesn't change any Claude files. If it can't read `/usage`, it offers Claude Code's [status line](https://code.claude.com/docs/en/statusline) as a backup. Only if you click **Connect** does it add a `statusLine` entry to `~/.claude/settings.json`, and it saves a copy of the old file first. Turn Claude off in Settings and the entry is removed.
 
 ## Install
 
@@ -71,13 +80,13 @@ sh tools/build.sh
 open build/Limitly.app
 ```
 
-Move `Limitly.app` to Applications before you connect Claude Code, because the status line points to wherever the app is.
+Move `Limitly.app` to Applications. If you ever use the status line backup, it points to wherever the app is.
 
 To run the tests, use `blood test`.
 
 ## Already have a status line?
 
-Limitly won't replace it. Save this as a script, put your own command on the last line, and use the script as your `statusLine` command:
+You only need this if you use the status line backup. Limitly won't replace yours. Save this as a script, put your own command on the last line, and use the script as your `statusLine` command:
 
 ```sh
 #!/bin/sh
@@ -90,7 +99,7 @@ printf '%s' "$input" | your-status-line
 
 - `core` reads the limits and does the maths. The tests are here too.
 - `app` is the menu bar app. Every macOS call it makes is listed in `app/mac.blood`.
-- `hook` is the small program Claude Code runs for its status line.
+- `hook` is the small program Claude Code runs if you use the status line backup.
 
 Blood is very new and still changing, so a later version may need a few fixes here.
 
@@ -98,4 +107,4 @@ Blood is very new and still changing, so a later version may need a few fixes he
 
 [MIT](LICENSE)
 
-The Claude and Codex logos are from [Simple Icons](https://simpleicons.org). All logos belong to their owners. Limitly isn't made by or connected to Anthropic, OpenAI or OpenCode.
+The Claude and Codex logos are from [Simple Icons](https://simpleicons.org). The Copilot and OpenRouter icons are simple drawings, not the official logos. All logos belong to their owners. Limitly isn't made by or connected to any of these companies.

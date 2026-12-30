@@ -1,11 +1,11 @@
 namespace core
 
 pub const KEEP: u64 = 30
-const SLOTS: u64 = 90
-const KEYS: [str; 3] = ["claude", "codex", "opencode"]
+const SLOTS: u64 = 150
+const KEYS: [str; 5] = ["claude", "codex", "opencode", "copilot", "openrouter"]
 
 @derive(Copy)
-pub struct History { today: i64 = 0, used: [f64; 90] = [0.0; 90], seen: [bool; 3] = [false, false, false], last: [Window; 3] = [BLANK, BLANK, BLANK] }
+pub struct History { today: i64 = 0, used: [f64; 150] = [0.0; 150], seen: [bool; 5] = [false; 5], last: [Window; 5] = [BLANK; 5] }
 
 pub fn history_file(home: str) -> str { "${data_dir(home)}/history.json" }
 
@@ -14,7 +14,7 @@ pub fn local_day(now: i64, zone: i64) -> i64 { (now + zone) / DAY }
 pub fn History.roll(mut h: History, today: i64) {
     if today <= h.today { return }
     let shift = std.num.min(today - h.today, KEEP.to_i64()).to_u64()
-    for tool in 0..3 {
+    for tool in 0..TOOL_COUNT {
         for i in 0..KEEP {
             h.used[tool * KEEP + i] = if i + shift < KEEP { h.used[tool * KEEP + i + shift] } else { 0.0 }
         }
@@ -53,6 +53,11 @@ pub fn History.total(h: History, tool: u64, days: u64) -> f64 {
     sum
 }
 
+pub fn scale_top(most: f64) -> f64 {
+    for n in [4.0f64, 10.0, 20.0, 40.0, 60.0, 100.0] { if most <= n { return n } }
+    most
+}
+
 pub fn History.is_empty(h: History) -> bool {
     for i in 0..SLOTS { if h.used[i] > 0.0 { return false } }
     true
@@ -62,7 +67,8 @@ pub fn History.busiest(h: History, days: u64) -> Option<i64> {
     let best: Option<i64> = .None
     let most = 0.0
     for ago in 0..days {
-        let sum = h.on_day(0, ago) + h.on_day(1, ago) + h.on_day(2, ago)
+        let sum = 0.0
+        for tool in 0..TOOL_COUNT { sum += h.on_day(tool, ago) }
         if sum <= most { continue }
         most = sum
         best = .Some(h.today - ago.to_i64())
@@ -71,16 +77,16 @@ pub fn History.busiest(h: History, days: u64) -> Option<i64> {
 }
 
 priv fn span_number(s: Span) -> i64 {
-    match s { .FiveHour => 0, .Weekly => 1, .Monthly => 2, .Other => 3 }
+    match s { .FiveHour => 0, .Weekly => 1, .Monthly => 2, .Other | .WeeklyOf(_) => 3, .Daily => 4, .Credits => 5 }
 }
 
 priv fn span_of(n: i64) -> Span {
-    match n { 0 => .FiveHour, 1 => .Weekly, 2 => .Monthly, _ => .Other }
+    match n { 0 => .FiveHour, 1 => .Weekly, 2 => .Monthly, 4 => .Daily, 5 => .Credits, _ => .Other }
 }
 
 pub fn History.encode(h: History) -> str {
     let out = "{\"today\":${h.today}"
-    for tool in 0..3 {
+    for tool in 0..TOOL_COUNT {
         let key = KEYS[tool]
         for i in 0..KEEP {
             let n = h.used[tool * KEEP + i]
@@ -97,7 +103,7 @@ pub fn History.encode(h: History) -> str {
 pub fn decode_history(text: [u8]) -> History fails { std.json.Bad } {
     let root = std.json.Cursor.new(text)
     let h = History { today: root.i64_or("today", 0)? }
-    for tool in 0..3 {
+    for tool in 0..TOOL_COUNT {
         let key = KEYS[tool]
         for i in 0..KEEP { h.used[tool * KEEP + i] = root.f64_or("${key}_${h.today - (KEEP - 1 - i).to_i64()}", 0.0)? }
         let span = root.i64_or("${key}_span", -1)?

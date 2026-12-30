@@ -2,25 +2,42 @@ namespace core
 
 pub const MAX_WINDOWS: u64 = 3
 pub const LOW: u64 = 20
+const FAST_USED: f64 = 25.0
+const FAST_PART: i64 = 10
 pub const NEARLY_OUT: u64 = 5
 const MIN_PACE: i64 = 300
 const SAME_WINDOW: i64 = 600
 
 @derive(Copy, Eq, Show)
-pub enum Tool { Claude, Codex, OpenCode }
+pub enum Tool { Claude, Codex, OpenCode, Copilot, OpenRouter }
 
-pub const TOOLS: [Tool; 3] = [.Claude, .Codex, .OpenCode]
+pub const TOOL_COUNT: u64 = 5
+pub const TOOLS: [Tool; 5] = [.Claude, .Codex, .OpenCode, .Copilot, .OpenRouter]
+pub const TOOL_ORDER: [u64; 5] = [0, 1, 3, 2, 4]
+
+pub fn Tool.is_extra(t: Tool) -> bool { t is .OpenCode | .OpenRouter }
 
 pub fn Tool.name(t: Tool) -> str {
     match t {
         .Claude => "Claude"
         .Codex => "Codex"
         .OpenCode => "OpenCode Go"
+        .Copilot => "Copilot"
+        .OpenRouter => "OpenRouter"
     }
 }
 
 @derive(Copy, Eq, Show)
-pub enum Span { FiveHour, Weekly, Monthly, Other }
+pub enum Model { Fable, Opus, Sonnet, Haiku }
+
+pub const MODELS: [Model; 4] = [.Fable, .Opus, .Sonnet, .Haiku]
+
+pub fn Model.name(m: Model) -> str {
+    match m { .Fable => "Fable", .Opus => "Opus", .Sonnet => "Sonnet", .Haiku => "Haiku" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Span { FiveHour, Weekly, Monthly, Other, Daily, Credits, WeeklyOf(Model) }
 
 pub fn Span.from_minutes(minutes: i64) -> Span {
     if minutes == 300 { return .FiveHour }
@@ -35,15 +52,19 @@ pub fn Span.name(s: Span) -> str {
         .Weekly => "Weekly"
         .Monthly => "Monthly"
         .Other => "Limit"
+        .Daily => "Daily"
+        .Credits => "Credits"
+        .WeeklyOf(m) => "${m.name()} weekly"
     }
 }
 
 pub fn Span.seconds(s: Span) -> i64 {
     match s {
         .FiveHour => 18_000
-        .Weekly => 604_800
+        .Weekly | .WeeklyOf(_) => 604_800
+        .Daily => 86_400
         .Monthly => 2_592_000
-        .Other => 0
+        .Other | .Credits => 0
     }
 }
 
@@ -74,7 +95,7 @@ pub fn Window.seconds_of_use(w: Window, now: i64) -> i64 {
 pub fn Window.has_reset(w: Window, now: i64) -> bool { w.resets_at > 0 && w.resets_at <= now }
 
 @derive(Copy, Eq, Show)
-pub enum Status { Waiting, Ready, NotConnected, NotInstalled, NoPlan, SignedOut, Unreachable }
+pub enum Status { Waiting, Ready, NotConnected, NotInstalled, NoPlan, SignedOut, SigningIn, NeedsAccess, Unreachable }
 
 @derive(Copy, Eq, Show)
 pub enum Plan { Unknown, Free, Plus, Pro, Team, Business }
@@ -87,6 +108,7 @@ pub struct Reading {
     at: i64 = 0
     count: u64 = 0
     plan: Plan = .Unknown
+    dollars: f64 = -1.0
     windows: [Window; 3] = [BLANK, BLANK, BLANK]
 }
 
@@ -101,7 +123,7 @@ pub fn Reading.push(mut r: Reading, w: Window) {
 pub fn Reading.tightest(r: Reading, now: i64) -> Option<u64> {
     if r.count == 0 { return .None }
     let lowest: u64 = 100
-    for i in 0..r.count { lowest = std.num.min(lowest, r.windows[i].left(now)) }
+    for i in 0..r.count { if r.windows[i].is_whole() { lowest = std.num.min(lowest, r.windows[i].left(now)) } }
     .Some(lowest)
 }
 
@@ -112,7 +134,14 @@ pub fn Reading.after(fresh: Reading, last: Reading) -> Reading {
 
 priv fn passed(before: u64, after: u64, mark: u64) -> bool { before > mark && after <= mark }
 
-pub fn Reading.new_low(fresh: Reading, last: Reading, now: i64) -> Option<Window> {
+pub fn Window.is_whole(w: Window) -> bool { !(w.span is .WeeklyOf(_)) }
+
+pub fn Window.too_fast(w: Window, now: i64) -> bool {
+    let .Short(ends) = w.outlook(now) else { return false }
+    w.used >= FAST_USED && (w.resets_at - ends) * FAST_PART > w.span.seconds()
+}
+
+pub fn Reading.new_low(fresh: Reading, last: Reading, low: u64, now: i64) -> Option<Window> {
     let lowest: Option<Window> = .None
     for i in 0..fresh.count {
         let w = fresh.windows[i]
@@ -120,7 +149,7 @@ pub fn Reading.new_low(fresh: Reading, last: Reading, now: i64) -> Option<Window
         for j in 0..last.count {
             if last.windows[j].span != w.span { continue }
             let before = last.windows[j].left(now)
-            if !passed(before, after, LOW) && !passed(before, after, NEARLY_OUT) && !passed(before, after, 0) { continue }
+            if !passed(before, after, low) && !passed(before, after, NEARLY_OUT) && !passed(before, after, 0) { continue }
             if lowest is .Some(other) && other.left(now) <= after { continue }
             lowest = .Some(w)
         }
@@ -132,7 +161,7 @@ pub fn Reading.fullest(r: Reading, now: i64) -> Option<Window> {
     if r.count == 0 { return .None }
     let top = r.windows[0]
     for i in 1..r.count {
-        if r.windows[i].left(now) < top.left(now) { top = r.windows[i] }
+        if r.windows[i].is_whole() && r.windows[i].left(now) < top.left(now) { top = r.windows[i] }
     }
     .Some(top)
 }

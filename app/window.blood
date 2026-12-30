@@ -179,7 +179,7 @@ priv fn hover_round(kind: Kind, tag: i64) -> f64 {
     if tag == PICK_RANGE { return 20.0 }
     if tag == OPEN_SETTINGS || tag == HOME || tag == CLOSE_NOTICE || tag == REFRESH { return 18.0 }
     if tag >= CONNECT && tag < DETAIL { return 15.0 }
-    if tag == VISIT_REPO || tag == SHARE { return 14.0 }
+    if tag == VISIT_REPO { return 14.0 }
     if tag >= MODAL_YES && tag <= POST_CARD { return 11.0 }
     if tag == SEE_URGENT || tag == SEE_NEXT { return 14.0 }
     if tag == PICK_EVERY { return if kind is .Dashboard { 15.0 } else { 8.0 } }
@@ -196,6 +196,7 @@ priv fn hover_box(button: Obj, tag: i64) -> Rect needs { Mac } {
 
 priv fn draw_hover(view: Obj, o: Owner) needs { Mac } {
     if o.glow == 0 || o.fade <= 0.0 || o.kind is .Notice && o.glow != CLOSE_NOTICE { return }
+    if o.glow >= SEE_DAY && o.glow < LAST_DAY { return }
     let .Some(b) = Mac.child(view, o.glow) else { return }
     if Mac.is_hidden(b) { return }
     let look = look_of(view)
@@ -206,7 +207,7 @@ pub fn fade_hover(view: Obj, dt: f64, calm: bool) -> bool needs { Mac, std.Unsaf
     let o = owner_of(view)
     let goal = if o.hover != 0 { 1.0 } else { 0.0 }
     if o.fade == goal { return false }
-    let part = if calm { 1.0 } else { dt * 8.0 }
+    let part = if calm || o.glow >= SEE_DAY && o.glow < LAST_DAY { 1.0 } else { dt * 8.0 }
     o.fade = if goal > o.fade { std.num.min(goal, o.fade + part) } else { std.num.max(goal, o.fade - part) }
     std.ffi.MutPtr.from_raw<Owner>(Mac.room(view)).write(o)
     Mac.redraw(view, true)

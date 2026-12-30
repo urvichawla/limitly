@@ -30,9 +30,9 @@ priv fn size(x: f64) -> f64 { if x < 0.0 { 0.0 - x } else { x } }
 
 @derive(Copy)
 pub struct Motion {
-    bars: [Spring; 3]
-    rings: [Spring; 3]
-    knobs: [Spring; 7]
+    bars: [Spring; 5]
+    rings: [Spring; 5]
+    knobs: [Spring; 9]
     nav: Spring
     side: Spring
     intro: Spring
@@ -61,9 +61,9 @@ pub fn is_calm() -> bool needs { Mac } { Mac.reduce_motion(Mac.workspace(Mac.wor
 pub fn start_motion(me: Obj) needs { Mac, std.Unsafe } {
     let still = Spring {}
     keep(me, Motion {
-        bars: [still, still, still]
-        rings: [still, still, still]
-        knobs: [still, still, still, still, still, still, still]
+        bars: [still; 5]
+        rings: [still; 5]
+        knobs: [still; 9]
         nav: still
         side: still
         intro: still
@@ -77,7 +77,7 @@ pub fn aim(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
     let s = state(me)
     let m = motion(me)
     let at = now()
-    for i in 0..3 {
+    for i in 0..core.TOOL_COUNT {
         let used = if s.readings[i].fullest(at) is .Some(w) { w.used_percent(at).to_f64() } else { 0.0 }
         m.bars[i].goal = used
         m.rings[i].goal = used
@@ -94,7 +94,7 @@ pub fn aim(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
 
 pub fn opening(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
     let m = motion(me)
-    for i in 0..3 { m.bars[i] = Spring { goal: m.bars[i].goal } }
+    for i in 0..core.TOOL_COUNT { m.bars[i] = Spring { goal: m.bars[i].goal } }
     m.intro = Spring { goal: 1.0 }
     m.turned = nanos()
     keep(me, m)
@@ -151,7 +151,7 @@ pub fn wake(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
 
 priv fn move_all(mut m: Motion, dt: f64, calm: bool) -> bool {
     let busy = false
-    for i in 0..3 {
+    for i in 0..core.TOOL_COUNT {
         if calm {
             m.bars[i].at = m.bars[i].goal
             m.rings[i].at = m.rings[i].goal
@@ -162,7 +162,7 @@ priv fn move_all(mut m: Motion, dt: f64, calm: bool) -> bool {
         m.rings[i].step(dt * 0.6)
         if !m.bars[i].done() || !m.rings[i].done() { busy = true }
     }
-    for i in 0..7 {
+    for i in 0..SWITCH_COUNT {
         if calm { m.knobs[i].at = m.knobs[i].goal }
         m.knobs[i].step(dt * 1.5)
         if !m.knobs[i].done() { busy = true }

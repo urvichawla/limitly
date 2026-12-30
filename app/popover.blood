@@ -13,17 +13,17 @@ const ARROW: f64 = 88.0
 const EDGE_GAP: f64 = 8.0
 
 priv fn end_of_rows() -> f64 needs { Mac } { TOP + HEADER + ROW * std.num.max(shown_tools().count, 1).to_f64() + 8.0 }
-priv fn quick_line(i: u64) -> Rect {
-    let gap = if i < core.TOOLS.len() { 8.0 } else { 15.0 }
+priv fn quick_line(i: u64) -> Rect needs { Mac } {
+    let gap = if i < listed_tools().count { 8.0 } else { 15.0 }
     Rect { x: 6.0, y: TOP + QUICK_HEADER + gap + QUICK_ROW * i.to_f64(), w: QUICK_WIDTH - 12.0, h: QUICK_ROW }
 }
-priv fn wait_spot() -> Rect {
-    let b = quick_line(core.TOOLS.len())
+priv fn wait_spot() -> Rect needs { Mac } {
+    let b = quick_line(listed_tools().count)
     Rect { x: QUICK_WIDTH - 22.0 - 84.0, y: b.y + 5.0, w: 84.0, h: 30.0 }
 }
 
 priv fn size_of_popover(s: State) -> Size needs { Mac } {
-    if s.quick { return Size { w: QUICK_WIDTH, h: TOP + QUICK_HEADER + QUICK_ROW * 5.0 + 24.0 } }
+    if s.quick { return Size { w: QUICK_WIDTH, h: TOP + QUICK_HEADER + QUICK_ROW * (listed_tools().count + 2).to_f64() + 24.0 } }
     Size { w: WIDTH, h: end_of_rows() + 150.0 }
 }
 
@@ -33,6 +33,10 @@ pub fn row_note(t: core.Tool, r: core.Reading, now: i64, short: bool) -> str nee
     let name = w.span.name()
     if now - r.at > 3_600 && !w.has_reset(now) { return "$name • seen ${core.time_ago(now - r.at)}" }
     let alarm = w.warning(now)
+    if r.dollars >= 0.0 {
+        let left = "${core.money(r.dollars)} left"
+        return if alarm.is_empty() { if short { left } else { "$name • $left" } } else { "$alarm • $left" }
+    }
     if short {
         let line = core.reset_line(w, now, zone())
         return if alarm.is_empty() { line } else { "$alarm • $line" }
@@ -64,9 +68,10 @@ pub fn lay_out_popover(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
     let gear = Rect { x: size.w - 56.0, y: TOP + if s.quick { 9.0 } else { 20.0 }, w: 36.0, h: 36.0 }
     if s.quick {
         hot(view, me, HOME, gear, "Close settings")
-        for i in 0..core.TOOLS.len() { hot(view, me, SWITCH + i.to_i64(), quick_line(i), switch_spoken(i)) }
+        let listed = listed_tools()
+        for i in 0..listed.count { hot(view, me, SWITCH + listed.at[i].to_i64(), quick_line(i), switch_spoken(listed.at[i])) }
         hot(view, me, PICK_EVERY, wait_spot(), "Refresh interval, ${wait_name(wait_minutes())}")
-        hot(view, me, SWITCH + LOGIN.to_i64(), quick_line(core.TOOLS.len() + 1), switch_spoken(LOGIN))
+        hot(view, me, SWITCH + LOGIN.to_i64(), quick_line(listed.count + 1), switch_spoken(LOGIN))
         return
     }
     hot(view, me, OPEN_SETTINGS, gear, "Quick settings")
@@ -145,12 +150,14 @@ priv fn draw_quick(m: Motion, look: Look) needs { Mac, std.Unsafe } {
     symbol("gearshape.fill", w - 38.0, TOP + 27.0, 18.0, REGULAR, look.title)
     rule(0.0, TOP + QUICK_HEADER, w, 1.0, look)
     let words = Type { size: 16.0, weight: REGULAR, color: look.title }
-    let tools = core.TOOLS.len()
+    let listed = listed_tools()
+    let tools = listed.count
     for i in 0..tools {
         let mid = quick_line(i).y + QUICK_ROW / 2.0
-        logo(core.TOOLS[i], 39.0, mid, 28.0, look)
-        say(switch_name(i), 74.0, mid, words)
-        knob(w - 62.0, mid, std.num.clamp(m.knobs[i].at, 0.0, 1.0), look)
+        let index = listed.at[i]
+        logo(core.TOOLS[index], 39.0, mid, 28.0, look)
+        say(switch_name(index), 74.0, mid, words)
+        knob(w - 62.0, mid, std.num.clamp(m.knobs[index].at, 0.0, 1.0), look)
     }
     rule(20.0, quick_line(tools).y - 4.0, w - 40.0, 1.0, look)
     let wait = wait_spot()

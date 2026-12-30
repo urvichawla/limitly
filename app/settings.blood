@@ -35,11 +35,14 @@ priv fn link_at(g: Grid, i: u64) -> f64 { LINK_AT[i] + g.extra * 0.16 * i.to_f64
 priv fn made_at(g: Grid) -> f64 { 456.0 + g.extra * 0.48 }
 priv fn right_wide(g: Grid) -> f64 { g.wide - right_card(g) }
 priv fn prefer_line(g: Grid, i: u64) -> Rect { Rect { x: g.left + right_card(g), y: TOP_ROW + 50.0 + LINE * i.to_f64(), w: right_wide(g), h: LINE } }
-priv fn switch_line(g: Grid, i: u64) -> Rect {
-    let tools = core.TOOLS.len()
-    if i >= tools { return prefer_line(g, i - tools) }
-    Rect { x: g.left, y: TOP_ROW + 50.0 + TOOL_LINE * i.to_f64(), w: left_card(g), h: TOOL_LINE }
+priv fn switch_line(g: Grid, i: u64) -> Rect { prefer_line(g, i - core.TOOLS.len()) }
+priv fn tool_line(g: Grid, i: u64, count: u64) -> Rect {
+    let tall = std.num.min(TOOL_LINE, 198.0 / count.to_f64())
+    Rect { x: g.left, y: TOP_ROW + 50.0 + tall * i.to_f64(), w: left_card(g), h: tall }
 }
+priv fn add_box(g: Grid) -> Rect { Rect { x: g.left + left_card(g) - 19.0 - 94.0, y: TOP_ROW + 13.0, w: 94.0, h: 28.0 } }
+priv fn small_box(b: Rect) -> Rect { Rect { x: b.x + b.w - 59.0 - 80.0, y: b.y + b.h / 2.0 - 13.0, w: 68.0, h: 26.0 } }
+priv fn shows_plan() -> bool needs { Mac } { is_on(.Copilot) && number(COPILOT_PLAN) > 0 }
 priv fn every_box(g: Grid) -> Rect {
     let b = prefer_line(g, 3)
     Rect { x: b.x + b.w - 98.0, y: b.y + b.h / 2.0 - 15.0, w: 80.0, h: 30.0 }
@@ -51,7 +54,15 @@ priv fn link_spot(g: Grid, i: u64) -> Rect { Rect { x: g.left + link_at(g, i), y
 priv fn code_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 143.0, y: LAST_ROW + 45.0, w: 121.0, h: 28.0 } }
 
 pub fn lay_out_settings(view: Obj, me: Obj, g: Grid) needs { Mac } {
-    for i in 0..LOGIN { hot(view, me, SWITCH + i.to_i64(), switch_line(g, i), "${switch_name(i)}, ${if switch_on(i) { "on" } else { "off" }}") }
+    let listed = listed_tools()
+    for i in 0..listed.count {
+        let index = listed.at[i]
+        hot(view, me, SWITCH + index.to_i64(), tool_line(g, i, listed.count), "${switch_name(index)}, ${if switch_on(index) { "on" } else { "off" }}")
+        if core.TOOLS[index] is .Copilot && shows_plan() { hot(view, me, PICK_PLAN, small_box(tool_line(g, i, listed.count)), "Copilot plan, ${plan_name()}") }
+    }
+    hot(view, me, ADD_TOOL, add_box(g), "Add tool")
+    for i in core.TOOLS.len()..LOGIN { hot(view, me, SWITCH + i.to_i64(), switch_line(g, i), "${switch_name(i)}, ${if switch_on(i) { "on" } else { "off" }}") }
+    hot(view, me, PICK_LEVEL, small_box(switch_line(g, ALERTS)), "Alert at ${alert_level()}% used")
     hot(view, me, PICK_EVERY, every_box(g), "Refresh interval, ${wait_name(wait_minutes())}")
     for i in 0..THEMES.len() { hot(view, me, SET_THEME + i.to_i64(), theme_tile(g, i), "${THEMES[i]} appearance${if theme() == i { ", chosen" } else { "" }}") }
     for i in 0..BADGES.len() { hot(view, me, SET_BADGE + i.to_i64(), badge_tile(g, i), "${BADGES[i]} menu bar style${if badge_kind() == i { ", chosen" } else { "" }}") }
@@ -77,7 +88,20 @@ priv fn limits_of(s: State, i: u64) -> str needs { Mac } {
     let t = core.TOOLS[i]
     let r = s.readings[i]
     if is_on(t) && !(r.status is .Ready) && !(r.status is .Waiting) { return core.status_note(t, r.status) }
-    if t is .Codex { "Weekly limit" } else { "5h session • Weekly limit" }
+    match t {
+        .Codex => "Weekly limit"
+        .Copilot => "Monthly credits"
+        .OpenRouter => "Credits"
+        _ => "5h session • Weekly limit"
+    }
+}
+
+priv fn plan_name() -> str needs { Mac } { core.COPILOT_PLANS[std.num.clamp(number(COPILOT_PLAN) - 1, 0, 2).to_u64()].clone() }
+
+priv fn small_choice(r: Rect, label: str, look: Look) needs { Mac, std.Unsafe } {
+    card(r, 13.0, look)
+    say(label, r.x + 12.0, r.y + 13.0, Type { size: 12.5, weight: MEDIUM, color: look.title })
+    symbol("chevron.down", r.x + r.w - 15.0, r.y + 13.5, 8.0, SEMIBOLD, look.title)
 }
 
 priv fn tick(r: Rect, look: Look) needs { Mac } {
@@ -158,13 +182,20 @@ priv fn draw_badge_tile(g: Grid, i: u64, look: Look) needs { Mac, std.Unsafe } {
 priv fn draw_tools(s: State, m: Motion, g: Grid, look: Look) needs { Mac, std.Unsafe } {
     card(Rect { x: g.left, y: TOP_ROW, w: left_card(g), h: TOP_TALL }, 14.0, look)
     heading(g.left, TOP_ROW + 28.0, "cube", "Enabled Providers", "", look)
-    say_right("Toggle the tools you want to track", g.left + left_card(g) - 19.0, TOP_ROW + 28.0, Type { size: SMALL, weight: REGULAR, color: look.soft })
-    for i in 0..core.TOOLS.len() {
-        let b = switch_line(g, i)
+    draw_add_button(add_box(g), look)
+    let listed = listed_tools()
+    for n in 0..listed.count {
+        let i = listed.at[n]
+        let b = tool_line(g, n, listed.count)
         let mid = b.y + b.h / 2.0
         rule(b.x + 18.0, b.y, b.w - 37.0, 1.0, look)
-        logo(core.TOOLS[i], b.x + 32.0, mid, 28.0, look)
-        pair(b.x + 64.0, mid, core.TOOLS[i].name(), limits_of(s, i), look)
+        logo(core.TOOLS[i], b.x + 32.0, mid, std.num.min(28.0, b.h - 12.0), look)
+        if listed.count > 4 {
+            let type = Type { size: NAME, weight: MEDIUM, color: look.title }
+            say(core.TOOLS[i].name(), b.x + 64.0, mid, type)
+            if !(core.TOOLS[i] is .Copilot && shows_plan()) { say(limits_of(s, i), b.x + 74.0 + text_width(core.TOOLS[i].name(), type), mid, Type { size: SMALL, weight: REGULAR, color: look.soft }) }
+        } else { pair(b.x + 64.0, mid, core.TOOLS[i].name(), limits_of(s, i), look) }
+        if core.TOOLS[i] is .Copilot && shows_plan() { small_choice(small_box(b), plan_name(), look) }
         knob(b.x + b.w - 59.0, mid, std.num.clamp(m.knobs[i].at, 0.0, 1.0), look)
     }
 }
@@ -181,6 +212,7 @@ priv fn draw_prefer(ready: bool, m: Motion, g: Grid, look: Look) needs { Mac, st
         let mid = b.y + b.h / 2.0
         symbol(switch_icon(i), x + 28.0, mid, 17.0, MEDIUM, look.title)
         pair(x + 57.0, mid, switch_name(i), switch_note(i), look)
+        if i == ALERTS { small_choice(small_box(b), "${alert_level()}%", look) }
         knob(b.x + b.w - 58.0, mid, std.num.clamp(m.knobs[i].at, 0.0, 1.0), look)
     }
     let b = every_box(g)

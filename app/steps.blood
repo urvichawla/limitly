@@ -1,0 +1,193 @@
+namespace app
+
+const SHEET: f64 = 536.0
+const HEADS: f64 = 132.0
+const FEET: f64 = 86.0
+const FIELD_TALL: f64 = 42.0
+const STEP_TALL: f64 = 28.0
+const NOTE_TALL: f64 = 20.0
+const CODE_TALL: f64 = 48.0
+const APART: f64 = 14.0
+const CONSOLE: str = "https://opencode.ai/console"
+const ROUTER_KEYS: str = "https://openrouter.ai/keys"
+const TERMINAL: str = "file:///System/Applications/Utilities/Terminal.app"
+
+@derive(Copy, Eq)
+pub enum Extra { None, Code, Site, Field, Plans }
+
+pub struct Step { text: str, note: str, extra: Extra, code: str }
+
+pub struct Guide { tool: core.Tool, title: str, line: str, steps: Vec<Step>, yes: str, no: str }
+
+priv fn plain(line: str, note: str) -> Step { Step { text: line.clone(), note: note.clone(), extra: .None, code: "" } }
+priv fn command(line: str, note: str, code: str) -> Step { Step { text: line.clone(), note: note.clone(), extra: .Code, code: code.clone() } }
+
+pub fn is_guide(kind: Modal) -> bool { kind is .Claude | .GetClaude | .ClaudeLogin | .SendOne | .GetCodex | .CodexLogin | .GetCopilot | .CopilotLogin | .CopilotAccess | .CopilotPlan | .Key | .BadKey }
+
+priv fn key_steps(router: bool) -> Vec<Step> {
+    [
+        Step { text: if router { "Open your OpenRouter keys" } else { "Sign in to the OpenCode Console" }, note: if router { "Sign in if it asks." } else { "You need a Go plan." }, extra: .Site, code: "" }
+        plain(if router { "Create a key and copy it" } else { "Copy your personal API key" }, if router { "Give it a credit limit if you want Limitly to track that." } else { "" })
+        Step { text: "Paste it here", note: "It stays in your Mac’s Keychain and is only sent to ${if router { "openrouter.ai" } else { "opencode.ai" }}.", extra: .Field, code: "" }
+    ]
+}
+
+priv fn plan_step() -> Step { Step { text: "Pick your Copilot plan", note: "GitHub shares what you used, not how much you get.", extra: .Plans, code: "" } }
+
+priv fn copilot_guide(kind: Modal) -> Guide {
+    let why = "GitHub’s “user” permission. It has no smaller one for this."
+    let steps: Vec<Step> = []
+    if kind is .GetCopilot { steps.push(command("Install GitHub’s own tool from Terminal", "", "brew install gh")) }
+    if kind is .GetCopilot | .CopilotLogin { steps.push(command("Sign in to GitHub", why, "gh auth login -h github.com -s user")) }
+    if kind is .CopilotAccess { steps.push(command("Let it read your usage", why, "gh auth refresh -h github.com -s user")) }
+    steps.push(plan_step())
+    Guide { tool: .Copilot, title: "Connect Copilot", line: "Limitly asks GitHub how many credits you’ve used.", steps, yes: if kind is .CopilotPlan { "Done" } else { "Check again" }, no: "Close" }
+}
+
+priv fn guide_of(s: State) -> Guide {
+    let router = core.TOOLS[s.key_tool] is .OpenRouter
+    let key_tool = core.TOOLS[s.key_tool]
+    match s.modal {
+        .GetCopilot | .CopilotLogin | .CopilotAccess | .CopilotPlan => copilot_guide(s.modal)
+        .GetClaude => Guide { tool: .Claude, title: "Set up Claude", line: "Limitly asks Claude Code for your limits.", steps: [
+            command("Install Claude Code from Terminal", "Or open Code in the Claude desktop app, which includes it.", "curl -fsSL https://claude.ai/install.sh | bash")
+            plain("Come back here and click Check again", "You only do this once.")
+        ], yes: "Check again", no: "Close" }
+        .ClaudeLogin => Guide { tool: .Claude, title: "Sign in to Claude", line: "Claude Code is on your Mac, but you’re signed out.", steps: [
+            plain("Click Sign in below", "Your browser opens.")
+            plain("Sign in to your Claude account", "Use your Pro, Max or Ultra account.")
+            plain("Come back here", "Your limits show up on their own.")
+        ], yes: "Sign in", no: "Cancel" }
+        .SendOne => Guide { tool: .Claude, title: "Almost done", line: "Claude Code shares your limits after your first message.", steps: [
+            command("Run this in Terminal", "", "claude")
+            plain("Send any message", "Your limits show up here within a minute.")
+        ], yes: "Open Terminal", no: "Done" }
+        .GetCodex => Guide { tool: .Codex, title: "Set up Codex", line: "Limitly gets your limits from Codex on your Mac.", steps: [
+            command("Install it from Terminal", "", "curl -fsSL https://chatgpt.com/codex/install.sh | sh")
+            plain("Come back here and click Check again", "You only do this once.")
+        ], yes: "Check again", no: "Close" }
+        .CodexLogin => Guide { tool: .Codex, title: "Sign in to Codex", line: "Codex is on your Mac, but you’re signed out.", steps: [
+            plain("Click Sign in below", "Your browser opens.")
+            plain("Sign in to your ChatGPT account", "Use the account with your ChatGPT plan.")
+            plain("Come back here", "Your limits show up on their own.")
+        ], yes: "Sign in", no: "Cancel" }
+        .Key => Guide { tool: key_tool, title: "Connect ${key_tool.name()}", line: "Add your API key to see your ${if router { "credits" } else { "limits" }}.", steps: key_steps(router), yes: "Save key", no: "Cancel" }
+        .BadKey => Guide { tool: key_tool, title: "That key doesn’t look right", line: "Copy the whole key and paste it again.", steps: key_steps(router), yes: "Save key", no: "Cancel" }
+        _ => Guide { tool: .Claude, title: "Connect Claude", line: "Claude Code didn’t share your limits, so use this way.", steps: [
+            plain("Click Connect below", "Adds a small status line to Claude Code. Your settings are backed up.")
+            command("Run this in Terminal", "Sign in with your Pro, Max or Ultra account if it asks.", "claude")
+            plain("Send any message", "Your limits show up here within a minute.")
+        ], yes: "Connect", no: "Cancel" }
+    }
+}
+
+priv fn tall_of(s: Step) -> f64 {
+    let tall = STEP_TALL
+    if !s.note.is_empty() { tall += NOTE_TALL }
+    if s.extra is .Code | .Field | .Plans { tall += CODE_TALL }
+    tall
+}
+
+priv fn guide_box(g: Grid, guide: Guide) -> Rect {
+    let tall = HEADS + FEET + APART * (guide.steps.len() - 1).to_f64()
+    for s in guide.steps { tall += tall_of(s) }
+    Rect { x: (g.w - SHEET) / 2.0, y: (g.h - tall) / 2.0 - 6.0, w: SHEET, h: tall }
+}
+
+priv fn step_box(b: Rect, guide: Guide, n: u64) -> Rect {
+    let y = b.y + HEADS
+    for i in 0..n { y += tall_of(guide.steps[i]) + APART }
+    Rect { x: b.x + 28.0, y, w: b.w - 56.0, h: tall_of(guide.steps[n]) }
+}
+
+priv fn code_line(r: Rect) -> Rect { Rect { x: r.x + 36.0, y: r.y + r.h - 40.0, w: r.w - 36.0, h: 40.0 } }
+priv fn site_box(r: Rect) -> Rect { Rect { x: r.x + r.w - 84.0, y: r.y - 1.0, w: 84.0, h: 30.0 } }
+
+priv fn plan_box(r: Rect, i: u64) -> Rect {
+    let w = (r.w - 16.0) / 3.0
+    Rect { x: r.x + (w + 8.0) * i.to_f64(), y: r.y, w, h: 36.0 }
+}
+
+priv fn foot_box(b: Rect, i: u64) -> Rect {
+    let w = (b.w - 68.0) / 2.0
+    Rect { x: b.x + 28.0 + (w + 12.0) * i.to_f64(), y: b.y + b.h - 62.0, w, h: 40.0 }
+}
+
+pub fn lay_out_guide(view: Obj, me: Obj, s: State, g: Grid) -> Option<Rect> needs { Mac } {
+    let guide = guide_of(s)
+    let b = guide_box(g, guide)
+    let field: Option<Rect> = .None
+    hot(view, me, MODAL_NO, foot_box(b, 0), guide.no)
+    hot(view, me, MODAL_YES, foot_box(b, 1), guide.yes)
+    for i in 0..guide.steps.len() {
+        let r = step_box(b, guide, i)
+        match guide.steps[i].extra {
+            .Code => hot(view, me, COPY_STEP + i.to_i64(), code_line(r), "Copy ${guide.steps[i].code}")
+            .Site => hot(view, me, OPEN_CONSOLE, site_box(r), "Open the OpenCode Console")
+            .Field => { field = .Some(code_line(r)) }
+            .Plans => { for p in 0..core.COPILOT_PLANS.len() { hot(view, me, SET_PLAN + p.to_i64(), plan_box(code_line(r), p), "Copilot ${core.COPILOT_PLANS[p]}${if number(COPILOT_PLAN) == p.to_i64() + 1 { ", chosen" } else { "" }}") } }
+            .None => {}
+        }
+    }
+    field
+}
+
+pub fn draw_guide(s: State, g: Grid, look: Look) needs { Mac, std.Unsafe } {
+    let guide = guide_of(s)
+    let b = guide_box(g, guide)
+    draw_sheet(b, look)
+    fill(box(Rect { x: b.x + 28.0, y: b.y + 28.0, w: 50.0, h: 50.0 }, 14.0), ink(if look.dark { 0x272727 } else { 0xf3f3f3 }))
+    logo(guide.tool, b.x + 53.0, b.y + 53.0, 29.0, look)
+    say(guide.title, b.x + 94.0, b.y + 42.0, Type { size: 20.0, weight: SEMIBOLD, color: look.title })
+    say(guide.line, b.x + 94.0, b.y + 67.0, Type { size: 13.5, weight: REGULAR, color: look.soft })
+    rule(b.x + 28.0, b.y + 102.0, b.w - 56.0, 1.0, look)
+    for i in 0..guide.steps.len() {
+        let step = guide.steps[i]
+        let r = step_box(b, guide, i)
+        let mid = r.y + 14.0
+        if i + 1 < guide.steps.len() { rule(r.x + 11.5, r.y + 29.0, 1.0, r.h + APART - 32.0, look) }
+        dot(r.x + 12.0, mid, 12.0, if look.dark { 0x333333 } else { 0xebebeb })
+        say_middle("${i + 1}", r.x + 12.0, mid, Type { size: 12.5, weight: SEMIBOLD, color: look.title })
+        say(step.text, r.x + 36.0, mid, Type { size: 14.5, weight: MEDIUM, color: look.title })
+        if !step.note.is_empty() { say(step.note, r.x + 36.0, mid + 21.0, Type { size: 12.5, weight: REGULAR, color: look.soft }) }
+        if step.extra is .Site {
+            let o = site_box(r)
+            fill(box(o, 10.0), ink(if look.dark { 0x333333 } else { 0xebebeb }))
+            say("Open", o.x + 16.0, o.y + 15.0, Type { size: 13.0, weight: MEDIUM, color: look.title })
+            symbol("arrow.up.right", o.x + 64.0, o.y + 15.0, 10.0, SEMIBOLD, look.title)
+        }
+        if step.extra is .Field { draw_field(code_line(r), look) }
+        if step.extra is .Plans {
+            for p in 0..core.COPILOT_PLANS.len() { push_button(plan_box(code_line(r), p), core.COPILOT_PLANS[p], number(COPILOT_PLAN) == p.to_i64() + 1, look) }
+        }
+        if !(step.extra is .Code) { continue }
+        let c = code_line(r)
+        let path = box(c, 10.0)
+        fill(path, ink(if look.dark { 0x0e0e0e } else { 0xf5f5f5 }))
+        stroke(path, ink(look.line), 1.0)
+        say_code(step.code, c.x + 14.0, c.y + 20.0, 11.5, look.title)
+        symbol(if s.copied == i + 1 { "checkmark" } else { "doc.on.doc" }, c.x + c.w - 20.0, c.y + 20.0, 12.5, MEDIUM, if s.copied == i + 1 { look.title } else { look.soft })
+    }
+    push_button(foot_box(b, 0), guide.no, false, look)
+    push_button(foot_box(b, 1), guide.yes, true, look)
+}
+
+pub fn draw_field(r: Rect, look: Look) needs { Mac } {
+    let path = box(r, 10.0)
+    fill(path, ink(if look.dark { 0x101010 } else { 0xfafafa }))
+    stroke(path, ink(look.title), 1.2)
+}
+
+pub fn copy_step(me: Obj, i: u64) needs { Mac, std.Unsafe } {
+    let s = state(me)
+    if !is_guide(s.modal) { return }
+    let guide = guide_of(s)
+    if i >= guide.steps.len() { return }
+    let board = Mac.pasteboard(Mac.pasteboard_class())
+    let _ = Mac.clear_pasteboard(board)
+    if Mac.put_words(board, text(guide.steps[i].code), text("public.utf8-plain-text")) { s.copied = i + 1 }
+    save(me, s)
+}
+
+pub fn open_console(me: Obj) needs { Mac, std.Unsafe } { open_site(if core.TOOLS[state(me).key_tool] is .OpenRouter { ROUTER_KEYS } else { CONSOLE }) }
+pub fn open_terminal() needs { Mac } { open_site(TERMINAL) }

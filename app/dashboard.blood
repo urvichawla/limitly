@@ -9,6 +9,9 @@ const FULL_ZOOM: f64 = 1.4
 const STATS: f64 = 134.0
 const ROWS: f64 = 241.0
 const GAP_ROWS: f64 = 10.0
+const CARD_GAP: f64 = 14.0
+const CARD_TALL: f64 = 218.0
+pub const PAST_TOP: f64 = STATS + CARD_TALL + CARD_GAP
 const NAV_TOP: f64 = 157.0
 const NAV_STEP: f64 = 50.0
 pub const LIVE: u32 = 0x2fbf4a
@@ -31,6 +34,11 @@ pub fn range_name(hours: i64) -> str {
 @derive(Copy)
 pub struct Grid { w: f64, h: f64, left: f64, wide: f64, extra: f64, row: f64 }
 
+priv fn row_tall(h: f64) -> f64 needs { Mac } {
+    let n = std.num.max(shown_tools().count, 3).to_f64()
+    std.num.clamp((h - 353.0 - GAP_ROWS * n) / n, if n > 3.0 { 60.0 } else { 84.0 }, 140.0)
+}
+
 pub fn grid_of(view: Obj) -> Grid needs { Mac } {
     let b = Mac.bounds(view)
     let room = b.w - LEFT - EDGE
@@ -38,7 +46,7 @@ pub fn grid_of(view: Obj) -> Grid needs { Mac } {
     Grid {
         w: b.w, h: b.h, left: LEFT + (room - wide) / 2.0, wide
         extra: std.num.max(0.0, wide - DESIGN)
-        row: std.num.clamp((b.h - 383.0) / 3.0, 84.0, 140.0)
+        row: row_tall(b.h)
     }
 }
 
@@ -50,6 +58,7 @@ priv fn stretch(view: Obj) needs { Mac } {
 }
 
 pub fn range_box(g: Grid) -> Rect { Rect { x: g.left + g.wide - 170.0, y: 52.0, w: 170.0, h: 40.0 } }
+priv fn add_place(g: Grid) -> Rect { Rect { x: g.left + g.wide - 98.0, y: 56.0, w: 98.0, h: 32.0 } }
 priv fn row_box(g: Grid, top: f64, i: u64) -> Rect { Rect { x: g.left, y: top + (g.row + GAP_ROWS) * i.to_f64(), w: g.wide, h: g.row } }
 priv fn offer_box(b: Rect) -> Rect { Rect { x: b.x + b.w - 108.0, y: b.y + b.h / 2.0 - 15.0, w: 88.0, h: 30.0 } }
 priv fn refresh_box(g: Grid) -> Rect { Rect { x: 128.0, y: g.h - 108.0, w: 36.0, h: 36.0 } }
@@ -106,11 +115,12 @@ pub fn lay_out_dashboard(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock } {
         .Settings => lay_out_settings(view, me, g)
         .Limits => {
             lay_out_past(view, me, g)
+            if can_add() { hot(view, me, ADD_TOOL, add_place(g), "Add tool") }
             for i in 0..tools.count {
                 let index = tools.at[i]
                 let t = core.TOOLS[index]
                 let r = s.readings[index]
-                if r.count == 0 && has_offer(t, r.status) { hot(view, me, CONNECT + index.to_i64(), offer_box(limit_card(g, i, tools.count)), "${offer(t, r.status)} ${t.name()}") }
+                if r.count == 0 && has_offer(t, r.status) { hot(view, me, CONNECT + index.to_i64(), connect_box(limit_card(g, i, tools.count)), "${offer(t, r.status)} ${t.name()}") }
             }
         }
         .About => lay_out_about(view, me, g)
@@ -259,7 +269,7 @@ priv fn draw_overview(s: State, m: Motion, g: Grid, look: Look, at: i64) needs {
         draw_names(b, t, core.title(t, r), core.setup_note(t, r.status), false, look)
         if has_offer(t, r.status) { offer_button(offer(t, r.status), offer_box(b).x, mid, look) } else { symbol("chevron.right", b.x + b.w - 18.0, mid, 12.0, SEMIBOLD, look.soft) }
     }
-    enter(m, 6, 0.0, 18.0)
+    enter(m, tools.count + 3, 0.0, 18.0)
     draw_advice(s, g, advice_top(g, tools.count), look, at)
     leave()
     if tools.count == 0 { say("Turn on a tool in Settings", g.left, ROWS + 30.0, Type { size: LEAD, weight: REGULAR, color: look.soft }) }
@@ -268,17 +278,96 @@ priv fn draw_overview(s: State, m: Motion, g: Grid, look: Look, at: i64) needs {
 priv fn advice_top(g: Grid, count: u64) -> f64 { ROWS + (g.row + GAP_ROWS) * count.to_f64() + 6.0 }
 
 priv fn limit_card(g: Grid, i: u64, count: u64) -> Rect {
-    let tall = std.num.min(160.0, (chart_top(g) - STATS - 12.0 - 12.0 * (count - 1).to_f64()) / count.to_f64())
-    Rect { x: g.left, y: STATS + (tall + 12.0) * i.to_f64(), w: g.wide, h: tall }
+    let n = count.to_f64()
+    let w = (g.wide - CARD_GAP * (n - 1.0)) / n
+    Rect { x: g.left + (w + CARD_GAP) * i.to_f64(), y: STATS, w, h: CARD_TALL }
 }
 
-priv fn draw_limits(me: Obj, s: State, m: Motion, g: Grid, look: Look, at: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
+priv fn connect_box(b: Rect) -> Rect { Rect { x: b.x + b.w / 2.0 - 44.0, y: b.y + 166.0, w: 88.0, h: 30.0 } }
+
+priv fn shade(i: u64, look: Look) -> u32 {
+    match i {
+        0 => look.title
+        1 => if look.dark { 0x9a9a9a } else { 0x808080 }
+        _ => if look.dark { 0x686868 } else { 0xb0b0b0 }
+    }
+}
+
+priv fn draw_empty_card(b: Rect, t: core.Tool, r: core.Reading, look: Look) needs { Mac, std.Unsafe } {
+    let x = b.x + b.w / 2.0
+    logo(t, x, b.y + 62.0, 44.0, look)
+    say_middle(t.name(), x, b.y + 108.0, Type { size: 17.0, weight: SEMIBOLD, color: look.title })
+    let small = Type { size: if b.w < 230.0 { 12.0 } else { 13.0 }, weight: REGULAR, color: look.soft }
+    let note = core.status_note(t, r.status)
+    say_middle(if text_width(note, small) < b.w - 16.0 { note } else { "Needs a look" }, x, b.y + 134.0, small)
+    if has_offer(t, r.status) { offer_button(offer(t, r.status), connect_box(b).x, connect_box(b).y + 15.0, look) }
+}
+
+priv fn short_name(s: core.Span) -> str { if s is .WeeklyOf(m) { m.name() } else { s.name() } }
+
+priv fn draw_limit_card(b: Rect, t: core.Tool, r: core.Reading, grown: f64, look: Look, at: i64) needs { Mac, std.Unsafe } {
+    let x = b.x + 66.0
+    let y = b.y + 113.0
+    say(core.title(t, r), b.x + 20.0, b.y + 32.0, Type { size: 17.0, weight: SEMIBOLD, color: look.title })
+    logo(t, x, y, if r.count > 2 { 18.0 } else { 26.0 }, look)
+    let start = b.x + 125.0
+    let many = r.count > 2
+    let step = 104.0 / r.count.to_f64()
+    let end = b.x + b.w - 20.0
+    for i in 0..r.count {
+        let w = r.windows[i]
+        let depth = r.count - 1 - i
+        let color = shade(depth, look)
+        let used = w.used_percent(at)
+        gauge(x, y, 44.0 - 12.0 * depth.to_f64(), 8.5, used.to_f64() * grown, color, look)
+        let mid = b.y + 61.0 + step * (i.to_f64() + 0.5)
+        let line = if many { mid } else { mid - 9.0 }
+        dot(start + 4.0, line, 4.0, color)
+        say(short_name(w.span), start + 14.0, line, Type { size: 12.5, weight: REGULAR, color: look.soft })
+        say_right("$used%", end, line - 0.5, Type { size: 16.0, weight: SEMIBOLD, color: look.title })
+        if end - start > 400.0 { bar(start + 170.0, mid, end - start - 240.0, used.to_f64() * grown, look) }
+        if many { continue }
+        let (first, second) = core.reset_words(w, at, zone())
+        let when = if first == "Resets on" { "Resets $second" } else { "$first $second" }
+        say(when, start + 14.0, mid + 9.0, Type { size: 11.0, weight: REGULAR, color: look.soft })
+    }
+    let .Some(tight) = r.tightest_window(at) else { return }
+    let outlook = tight.outlook(at)
+    let short = outlook is .Short(_) | .Out
+    let color = if short { look.title } else { look.soft }
+    let foot = b.y + b.h - 22.0
+    rule(b.x + 20.0, b.y + b.h - 44.0, b.w - 40.0, 1.0, look)
+    symbol(if short { "hourglass" } else if outlook is .Fine { "checkmark" } else { "clock" }, b.x + 27.0, foot, 12.0, MEDIUM, color)
+    say(if r.dollars >= 0.0 { "${core.money(r.dollars)} left" } else { core.forecast_short(tight, at, zone()) }, b.x + 42.0, foot, Type { size: 13.0, weight: if short { MEDIUM } else { REGULAR }, color })
+}
+
+priv fn draw_slim_card(b: Rect, t: core.Tool, r: core.Reading, grown: f64, look: Look, at: i64) needs { Mac, std.Unsafe } {
+    let x = b.x + 16.0
+    let end = b.x + b.w - 16.0
+    logo(t, x + 10.0, b.y + 31.0, 20.0, look)
+    say(t.name(), x + 27.0, b.y + 31.0, Type { size: 14.5, weight: SEMIBOLD, color: look.title })
+    let step = std.num.min(44.0, 116.0 / r.count.to_f64())
+    for i in 0..r.count {
+        let w = r.windows[i]
+        let used = w.used_percent(at)
+        let mid = b.y + 68.0 + step * i.to_f64()
+        say(short_name(w.span), x, mid, Type { size: 12.0, weight: REGULAR, color: look.soft })
+        say_right("$used%", end, mid, Type { size: 13.5, weight: SEMIBOLD, color: look.title })
+        let line = Rect { x, y: mid + 11.0, w: end - x, h: 6.0 }
+        fill(box(line, 3.0), ink(look.track))
+        if used > 0 { fill(box(Rect { w: std.num.max(6.0, line.w * used.to_f64() * std.num.clamp(grown, 0.0, 1.0) / 100.0), ..line }, 3.0), ink(look.title)) }
+    }
+    let .Some(tight) = r.tightest_window(at) else { return }
+    let short = tight.outlook(at) is .Short(_) | .Out
+    rule(x, b.y + b.h - 40.0, end - x, 1.0, look)
+    say(if r.dollars >= 0.0 { "${core.money(r.dollars)} left" } else { core.forecast_short(tight, at, zone()) }, x, b.y + b.h - 20.0, Type { size: 11.5, weight: if short { MEDIUM } else { REGULAR }, color: if short { look.title } else { look.soft } })
+}
+
+priv fn draw_limits(me: Obj, s: State, m: Motion, g: Grid, hover: i64, look: Look, at: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
     draw_title(g, "Dashboard", "Every limit, side by side", look)
-    enter(m, 3, 0.0, 16.0)
-    draw_past(me, m, g, look)
-    leave()
+    if can_add() { draw_add_button(add_place(g), look) }
     let tools = shown_tools()
-    if tools.count == 0 { say("Turn on a tool in Settings", g.left, STATS + 20.0, Type { size: LEAD, weight: REGULAR, color: look.soft }) }
+    if tools.count == 0 { say("Turn on a tool in Settings", g.left, STATS + 20.0, Type { size: LEAD, weight: REGULAR, color: look.soft }); return }
     for i in 0..tools.count {
         let index = tools.at[i]
         let t = core.TOOLS[index]
@@ -286,39 +375,18 @@ priv fn draw_limits(me: Obj, s: State, m: Motion, g: Grid, look: Look, at: i64) 
         let b = limit_card(g, i, tools.count)
         enter(m, i, 0.0, 16.0)
         defer leave()
-        if r.count == 0 {
-            draw_names(b, t, core.title(t, r), core.setup_note(t, r.status), false, look)
-            if has_offer(t, r.status) { offer_button(offer(t, r.status), offer_box(b).x, b.y + b.h / 2.0, look) }
-            continue
-        }
-        card(b, 14.0, look)
-        logo(t, b.x + 34.0, b.y + 23.0, 24.0, look)
-        say(core.title(t, r), b.x + 62.0, b.y + 23.0, Type { size: 17.0, weight: SEMIBOLD, color: look.title })
-        if r.tightest_window(at) is .Some(tight) {
-            let short = tight.outlook(at) is .Short(_) | .Out
-            say_right(core.forecast_short(tight, at, zone()), b.x + b.w - 20.0, b.y + 23.0, Type { size: 13.5, weight: if short { SEMIBOLD } else { REGULAR }, color: if short { look.title } else { look.soft } })
-        }
-        rule(b.x + 18.0, b.y + 44.0, b.w - 36.0, 1.0, look)
-        let step = (b.h - 52.0) / r.count.to_f64()
-        for n in 0..r.count {
-            let w = r.windows[n]
-            let y = b.y + 48.0 + step * (n.to_f64() + 0.5)
-            let used = w.used_percent(at)
-            let (first, second) = core.reset_words(w, at, zone())
-            say(w.span.name(), b.x + 20.0, y, Type { size: 14.0, weight: MEDIUM, color: look.title })
-            bar(b.x + 130.0, y, b.w - 450.0, used.to_f64() * m.intro.at, look)
-            say_right("$used%", b.x + b.w - 262.0, y, Type { size: 15.5, weight: SEMIBOLD, color: look.title })
-            let alarm = w.warning(at)
-            say(alarm, b.x + b.w - 246.0, y, Type { size: 12.5, weight: SEMIBOLD, color: look.title })
-            say_right("$first $second", b.x + b.w - 20.0, y, Type { size: 13.0, weight: REGULAR, color: look.soft })
-        }
+        card(b, 16.0, look)
+        if r.count == 0 { draw_empty_card(b, t, r, look) } else if tools.count > 3 { draw_slim_card(b, t, r, m.intro.at, look, at) } else { draw_limit_card(b, t, r, m.intro.at, look, at) }
     }
+    enter(m, tools.count, 0.0, 16.0)
+    draw_past(me, m, g, hover, look)
+    leave()
 }
 
 priv fn draw_detail(s: State, m: Motion, g: Grid, index: u64, look: Look, at: i64) needs { Mac, std.Unsafe, std.sys.Clock } {
     let t = core.TOOLS[index]
     let r = s.readings[index]
-    let note = if r.status is .Ready { "Updated ${core.time_ago(at - r.at)}${core.update_note(t)}" } else { core.status_note(t, r.status) }
+    let note = if r.status is .Ready { "Updated ${core.time_ago(at - r.at)}" } else { core.status_note(t, r.status) }
     symbol("chevron.left", g.left + 7.0, 70.0, 17.0, SEMIBOLD, look.soft)
     say(core.title(t, r), g.left + 26.0, 69.0, Type { size: TITLE, weight: BOLD, color: look.title })
     say(note, g.left + 1.0, 101.0, Type { size: LEAD, weight: REGULAR, color: look.soft })
@@ -332,7 +400,7 @@ priv fn draw_detail(s: State, m: Motion, g: Grid, index: u64, look: Look, at: i6
         enter(m, i, 26.0, 0.0)
         defer leave()
         let alarm = w.warning(at)
-        let left = "${w.left(at)}% left"
+        let left = if r.dollars >= 0.0 { "${core.money(r.dollars)} left" } else { "${w.left(at)}% left" }
         draw_limit(row_box(g, STATS, i), w.used_percent(at).to_f64() * m.intro.at, t, w.span.name(), if alarm.is_empty() { left } else { "$alarm • $left" }, w, false, look, at)
     }
     if r.tightest_window(at) is .Some(window) { draw_forecast(row_box(g, STATS, r.count), Urgent { index, window }, look, at) }
@@ -348,7 +416,7 @@ pub fn draw_dashboard(me: Obj, view: Obj, look: Look) needs { Mac, std.Unsafe, s
     match s.page {
         .Overview => draw_overview(s, m, g, look, at)
         .Settings => draw_settings(s, m, g, look)
-        .Limits => draw_limits(me, s, m, g, look, at)
+        .Limits => draw_limits(me, s, m, g, owner_of(view).hover, look, at)
         .About => draw_about(s, m, g, look)
         .Detail(index) => draw_detail(s, m, g, index, look, at)
     }

@@ -7,10 +7,30 @@ pub fn child_env(home: str, program: str) -> Vec<str> {
     ["HOME=$home", "PATH=$dir:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "LANG=en_US.UTF-8"]
 }
 
+pub struct Answer { text: str, code: u64 }
+
+pub fn run_program(home: str, program: str, vars: Vec<str>, args: Vec<str>, wait: u64) -> Answer needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let dir = data_dir(home)
+    std.sys.Fs.make_dir_all(dir)?
+    let command = std.sys.command(program)
+    for a in args { std.sys.arg(mut command, a) }
+    let all = child_env(home, program)
+    for v in vars { all.push(v.clone()) }
+    command.env = .Some(all)
+    command.cwd = dir
+    std.sys.timeout(mut command, wait * SECOND)
+    let options = std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }
+    let child = std.sys.spawn_io(command, options)?
+    child.close_stdin()
+    let out = std.sys.IoChild.close(move child)?
+    let code: u64 = if out.status is .Code { code } { code.to_u64() } else { 255 }
+    Answer { text: std.text.from_utf8_slice(out.stdout)?, code }
+}
+
 pub fn find_program(home: str, name: str) -> Option<str> needs { std.sys.Fs } {
     let dirs = [
         "$home/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "$home/.bun/bin", "$home/.npm-global/bin",
-        "$home/.volta/bin", "$home/Library/pnpm", "/Applications/Codex.app/Contents/Resources",
+        "$home/.volta/bin", "$home/.claude/local", "$home/Library/pnpm", "/Applications/Codex.app/Contents/Resources",
     ]
     for dir in dirs {
         let path = "$dir/$name"

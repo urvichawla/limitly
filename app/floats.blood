@@ -75,7 +75,7 @@ pub fn draw_widget(me: Obj, look: Look) needs { Mac, std.Unsafe, std.sys.Clock }
         ring(x, 107.0, 32.5, m.rings[index].at, look)
         logo(core.TOOLS[index], x, 107.0, 29.0, look)
         say_middle(if limit is .Some(_) { "${whole(m.rings[index].at)}%" } else { "–" }, x, 163.0, Type { size: 19.0, weight: SEMIBOLD, color: look.title })
-        let when = if limit is .Some(w) { core.reset_words(w, at, zone()).1 } else { "No data yet" }
+        let when = if limit is .Some(w) { if w.span is .Credits { "credits" } else { core.reset_words(w, at, zone()).1 } } else { "No data yet" }
         say_middle(when, x, 186.0, Type { size: BODY, weight: REGULAR, color: look.soft })
     }
     rule(0.0, 206.0, size.w, 1.0, look)
