@@ -71,7 +71,17 @@ Good to know:
 
 ## Install
 
-There's no download yet, so you build it yourself. You need an Apple silicon Mac with macOS 15 or later, Apple's command line tools and [Blood 0.0.20](https://github.com/anomalyco/blood/releases/tag/v0.0.20).
+Get the latest version from [Releases](https://github.com/urvichawla/limitly/releases/latest). You need an Apple silicon Mac with macOS 15 or later.
+
+1. Open the `.dmg` and drag Limitly into Applications.
+2. Open it. The app isn't notarized by Apple, so macOS will stop it the first time.
+3. Go to System Settings → Privacy & Security and click **Open Anyway**. You only do this once.
+
+Limitly lives in the menu bar, at the top of your screen.
+
+## Build it yourself
+
+You need Apple's command line tools and [Blood 0.0.20](https://github.com/anomalyco/blood/releases/tag/v0.0.20).
 
 ```sh
 git clone https://github.com/urvichawla/limitly.git
@@ -80,9 +90,7 @@ sh tools/build.sh
 open build/Limitly.app
 ```
 
-Move `Limitly.app` to Applications. If you ever use the status line backup, it points to wherever the app is.
-
-To run the tests, use `blood test`.
+`sh tools/package.sh` makes the `.dmg`, and `blood test` runs the tests.
 
 ## Already have a status line?
 

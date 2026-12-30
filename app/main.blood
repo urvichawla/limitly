@@ -73,6 +73,9 @@ priv fn start(me: Obj) needs { Mac, std.Unsafe, std.sys.Clock, std.sys.Env, std.
     update_ui(me)
     refresh(me)
     repeat(me, MINUTE, c"minute:")
+    if setting(WELCOMED) == .On { return }
+    set_setting(WELCOMED, true)
+    open_dashboard(me, .Overview)
 }
 
 pub fn main() {

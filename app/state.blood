@@ -60,6 +60,7 @@ pub const LIMIT_ALERTS: str = "limitAlerts"
 pub const SHOW_WIDGET: str = "showWidget"
 pub const RANGE: str = "range"
 pub const EVERY: str = "refreshMinutes"
+pub const WELCOMED: str = "welcomed"
 pub const LEVEL: str = "alertAt"
 pub const LEVELS: [i64; 4] = [50, 70, 80, 90]
 pub const COPILOT_PLAN: str = "copilotPlan"
